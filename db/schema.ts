@@ -18,6 +18,8 @@ export const listings = pgTable(
       .references(() => sellers.userId),
     title: text().notNull(),
     description: text().notNull().default(""),
+    imageKey: text("image_key"),
+    imageType: text("image_type"),
     category: text().notNull().default("Service"),
     priceCents: integer("price_cents").notNull(),
     currency: text().notNull().default("USD"),
@@ -76,6 +78,8 @@ export const vipItems = pgTable(
     kind: text().notNull().default("Beat"), // "Beat" | "Plugin"
     title: text().notNull(),
     description: text().notNull().default(""),
+    imageKey: text("image_key"),
+    imageType: text("image_type"),
     downloadUrl: text("download_url").notNull(),
     active: boolean().notNull().default(true),
     createdAt: timestamp("created_at").defaultNow().notNull(),
