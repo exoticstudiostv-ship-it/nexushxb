@@ -216,6 +216,20 @@ async function saveCreatorProfile(user: AuthUser) {
   return profile;
 }
 
+async function updateCreatorProfile(req: Request) {
+  const user = await requireUser(req);
+  const body = await readJson(req);
+  const displayName = str(body.displayName, 60) || user.email.split("@")[0];
+  const creativeRole = str(body.creativeRole, 60) || "Creator";
+  const bio = str(body.bio, 500);
+  const [profile] = await db.insert(creatorProfiles).values({
+    userId: user.id, displayName, creativeRole, bio,
+  }).onConflictDoUpdate({ target: creatorProfiles.userId, set: {
+    displayName, creativeRole, bio, updatedAt: new Date(),
+  }}).returning();
+  return { userId: profile.userId, displayName: profile.displayName, creativeRole: profile.creativeRole, bio: profile.bio };
+}
+
 async function searchCreators(req: Request) {
   const user = await requireUser(req);
   const q = (new URL(req.url).searchParams.get("q") || "").trim().toLowerCase();
@@ -693,6 +707,7 @@ async function route(req: Request): Promise<unknown> {
   if (postMediaMatch && method === "GET") return postMediaResponse(Number(postMediaMatch[1]));
 
   if (path === "/api/me" && method === "GET") return me(req);
+  if (path === "/api/profile" && method === "PUT") return updateCreatorProfile(req);
   if (path === "/api/creators" && method === "GET") return searchCreators(req);
   const creatorMatch = path.match(/^\/api\/creators\/([^/]+)$/);
   if (creatorMatch && method === "GET") return creatorProfile(req, decodeURIComponent(creatorMatch[1]));
