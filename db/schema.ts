@@ -105,3 +105,21 @@ export const vipPurchases = pgTable(
   },
   (t) => [index("vip_purchases_user_idx").on(t.userId)],
 );
+
+
+// Public creator directory profiles and direct messages.
+export const creatorProfiles = pgTable("creator_profiles", {
+  userId: text("user_id").primaryKey(),
+  displayName: text("display_name").notNull(),
+  creativeRole: text("creative_role").notNull().default("Creator"),
+  bio: text().notNull().default(""),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [index("creator_profiles_name_idx").on(t.displayName), index("creator_profiles_role_idx").on(t.creativeRole)]);
+
+export const directMessages = pgTable("direct_messages", {
+  id: serial().primaryKey(),
+  senderId: text("sender_id").notNull(),
+  recipientId: text("recipient_id").notNull(),
+  body: text().notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("direct_messages_sender_idx").on(t.senderId), index("direct_messages_recipient_idx").on(t.recipientId), index("direct_messages_created_idx").on(t.createdAt)]);
