@@ -360,8 +360,16 @@ async function refreshAccount() {
     const me = await api("/api/me");
     seller = me.seller;
     paypalReady = !!me.paypalReady;
-  } catch {
+    if (currentUser) {
+      await api("/api/profile", { method: "PUT", body: JSON.stringify({
+        displayName: displayName(currentUser),
+        creativeRole: creativeRole(currentUser),
+        bio: currentUser.userMetadata?.bio || "",
+      }) });
+    }
+  } catch (err) {
     seller = null;
+    console.warn("NEXUS profile sync failed:", err);
   }
   renderAccount();
   await Promise.all([loadShop(), loadVip()]);
