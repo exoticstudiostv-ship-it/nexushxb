@@ -350,8 +350,16 @@ function renderAccount() {
 
 
 async function searchCreators(term='') {
- const grid=$('creatorGrid'); if(!grid)return; grid.innerHTML='<p class="muted">Searching creators…</p>';
- try { const people=await api('/api/creators?q='+encodeURIComponent(term)); grid.innerHTML=people.length?people.map(p=>'<article class="creator-card"><div class="post-head"><div class="avatar">'+esc(p.displayName.slice(0,2).toUpperCase())+'</div><div class="meta"><strong>'+esc(p.displayName)+'</strong><small>'+esc(p.creativeRole)+'</small></div></div><p>'+esc(p.bio||'NEXUS creator')+'</p><button class="btn small" data-profile="'+esc(p.userId)+'">View profile</button> <button class="btn small ghost" data-message="'+esc(p.userId)+'">Message</button></article>').join(''):'<p class="muted">No creators found yet. New members will appear here after they join.</p>'; grid.querySelectorAll('[data-profile]').forEach(b=>b.addEventListener('click',()=>openCreatorProfile(b.dataset.profile))); grid.querySelectorAll('[data-message]').forEach(b=>b.addEventListener('click',()=>openConversation(b.dataset.message))); } catch(e){grid.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}
+ const grid=$('creatorGrid'); if(!grid)return;
+ const query=String(term||'').trim();
+ grid.innerHTML='<p class="muted">Loading '+(query?'matching creators':'newest members')+'…</p>';
+ try {
+  const people=await api('/api/creators?q='+encodeURIComponent(query));
+  const cards=people.map(p=>'<article class="creator-card"><div class="post-head"><div class="avatar">'+esc((p.displayName||'C').slice(0,2).toUpperCase())+'</div><div class="meta"><strong>'+esc(p.displayName)+'</strong><small>'+esc(p.creativeRole)+'</small></div></div><p>'+esc(p.bio||'NEXUS creator')+'</p><button class="btn small" data-profile="'+esc(p.userId)+'">View profile</button> <button class="btn small ghost" data-message="'+esc(p.userId)+'">Message</button></article>').join('');
+  grid.innerHTML='<div class="directory-heading"><strong>'+(query?'Search results':'Recently joined members')+'</strong><span class="muted">'+people.length+' creator'+(people.length===1?'':'s')+'</span></div>'+(cards||'<p class="muted">'+(query?'No creators match that search. Try a name or creative role.':'No members have joined yet. New creators will appear here automatically.')+'</p>');
+  grid.querySelectorAll('[data-profile]').forEach(b=>b.addEventListener('click',()=>openCreatorProfile(b.dataset.profile)));
+  grid.querySelectorAll('[data-message]').forEach(b=>b.addEventListener('click',()=>openConversation(b.dataset.message)));
+ } catch(e){grid.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}
 }
 function searchAll(){const term=$('search')?.value?.trim()||'';window.go?.('discover');searchCreators(term);}
 async function openCreatorProfile(id){try{const d=await api('/api/creators/'+encodeURIComponent(id)),p=d.profile;const items=d.listings.length?d.listings.map(l=>'<div class="market-item"><div class="meta"><strong>'+esc(l.title)+'</strong><p>'+esc(l.category)+'</p><b>'+money(l.priceCents,l.currency)+'</b></div></div>').join(''):'<p class="muted">No marketplace listings yet.</p>';openC(p.displayName,'<div class="post-head"><div class="avatar">'+esc(p.displayName.slice(0,2).toUpperCase())+'</div><div class="meta"><strong>'+esc(p.displayName)+'</strong><small>'+esc(p.creativeRole)+'</small></div></div><p>'+esc(p.bio||'No bio added yet.')+'</p><h3>Marketplace</h3>'+items+'<div class="modal-actions"><button class="btn ghost" data-close>Close</button><button class="btn" id="profileMessage">Message</button></div>');$('cBody').querySelector('[data-close]').addEventListener('click',closeC);$('profileMessage').addEventListener('click',()=>openConversation(id));}catch(e){notify(e.message);}}
