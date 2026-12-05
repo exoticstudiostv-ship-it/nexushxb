@@ -1,0 +1,549 @@
+import type { Config, Context } from "@netlify/server";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { db } from "../../db/index.js";
+import { listings, orders, sellers, vipItems, vipPurchases } from "../../db/schema.js";
+import { PayPalError, captureOrder, createOrder, isPayPalConfigured, type PayPalOrder } from "../../lib/paypal.js";
+
+export const config: Config = { path: "/api/*" };
+
+const CATEGORIES = ["Beats", "Mixing & mastering", "Visuals & design", "Video", "Vocals & features", "Lessons", "Service"];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+type AuthUser = { id: string; email: string; name?: string; roles: string[] };
+
+// Short-lived cache so each request doesn't round-trip to Identity.
+const tokenCache = new Map<string, { user: AuthUser; until: number }>();
+
+function readCookie(req: Request, name: string) {
+  const header = req.headers.get("cookie") || "";
+  for (const part of header.split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(v.join("="));
+  }
+  return null;
+}
+
+async function getAuthUser(req: Request): Promise<AuthUser | null> {
+  const bearer = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+  const token = bearer || readCookie(req, "nf_jwt");
+  if (!token) return null;
+
+  const hit = tokenCache.get(token);
+  if (hit && hit.until > Date.now()) return hit.user;
+
+  const origin = new URL(req.url).origin;
+  try {
+    const res = await fetch(`${origin}/.netlify/identity/user`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      id: string;
+      email: string;
+      user_metadata?: { full_name?: string };
+      app_metadata?: { roles?: string[] };
+    };
+    const user = {
+      id: data.id,
+      email: data.email,
+      name: data.user_metadata?.full_name,
+      roles: Array.isArray(data.app_metadata?.roles) ? data.app_metadata.roles : [],
+    };
+    if (tokenCache.size > 500) tokenCache.clear();
+    tokenCache.set(token, { user, until: Date.now() + 60_000 });
+    return user;
+  } catch (err) {
+    console.error("Identity lookup failed", err);
+    return null;
+  }
+}
+
+async function requireUser(req: Request) {
+  const user = await getAuthUser(req);
+  if (!user) throw new HttpError(401, "Please log in first.");
+  return user;
+}
+
+async function readJson(req: Request): Promise<Record<string, unknown>> {
+  try {
+    const body = await req.json();
+    return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  } catch {
+    throw new HttpError(400, "Invalid request body.");
+  }
+}
+
+function str(v: unknown, max: number) {
+  return typeof v === "string" ? v.trim().slice(0, max) : "";
+}
+
+function parsePriceCents(v: unknown) {
+  const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/[$,\s]/g, ""));
+  if (!Number.isFinite(n)) return NaN;
+  return Math.round(n * 100);
+}
+
+function publicListing(row: { listing: typeof listings.$inferSelect; seller: { displayName: string } }) {
+  const l = row.listing;
+  return {
+    id: l.id,
+    title: l.title,
+    description: l.description,
+    category: l.category,
+    priceCents: l.priceCents,
+    currency: l.currency,
+    sellerName: row.seller.displayName,
+    sellerId: l.sellerId,
+    createdAt: l.createdAt,
+  };
+}
+
+async function getSeller(userId: string) {
+  const [seller] = await db.select().from(sellers).where(eq(sellers.userId, userId));
+  return seller ?? null;
+}
+
+function centsFromValue(value: string | undefined) {
+  return value ? Math.round(Number(value) * 100) : NaN;
+}
+
+// ---------- route handlers ----------
+
+async function me(req: Request) {
+  const user = await getAuthUser(req);
+  if (!user) return { user: null, seller: null, paypalReady: isPayPalConfigured() };
+  const seller = await getSeller(user.id);
+  return { user, seller, paypalReady: isPayPalConfigured() };
+}
+
+async function saveSeller(req: Request) {
+  const user = await requireUser(req);
+  const body = await readJson(req);
+  const displayName = str(body.displayName, 60);
+  const paypalEmail = str(body.paypalEmail, 254).toLowerCase();
+  if (displayName.length < 2) throw new HttpError(422, "Add the name buyers should see.");
+  if (!EMAIL_RE.test(paypalEmail)) throw new HttpError(422, "Enter the email address of your PayPal account.");
+
+  const [seller] = await db
+    .insert(sellers)
+    .values({ userId: user.id, displayName, paypalEmail })
+    .onConflictDoUpdate({ target: sellers.userId, set: { displayName, paypalEmail, updatedAt: new Date() } })
+    .returning();
+  return seller;
+}
+
+async function listListings() {
+  const rows = await db
+    .select({ listing: listings, seller: { displayName: sellers.displayName } })
+    .from(listings)
+    .innerJoin(sellers, eq(listings.sellerId, sellers.userId))
+    .where(eq(listings.active, true))
+    .orderBy(desc(listings.createdAt))
+    .limit(100);
+  return rows.map(publicListing);
+}
+
+async function createListing(req: Request) {
+  const user = await requireUser(req);
+  const seller = await getSeller(user.id);
+  if (!seller) throw new HttpError(409, "Set up your PayPal payout email before listing.");
+
+  const body = await readJson(req);
+  const title = str(body.title, 100);
+  const description = str(body.description, 1000);
+  const category = CATEGORIES.includes(str(body.category, 40)) ? str(body.category, 40) : "Service";
+  const priceCents = parsePriceCents(body.price);
+  if (title.length < 3) throw new HttpError(422, "Give your listing a title.");
+  if (!Number.isInteger(priceCents) || priceCents < 100 || priceCents > 1_000_000) {
+    throw new HttpError(422, "Set a price between $1 and $10,000.");
+  }
+  const [listing] = await db
+    .insert(listings)
+    .values({ sellerId: user.id, title, description, category, priceCents, currency: "USD" })
+    .returning();
+  return publicListing({ listing, seller });
+}
+
+async function removeListing(req: Request, id: number) {
+  const user = await requireUser(req);
+  const [updated] = await db
+    .update(listings)
+    .set({ active: false })
+    .where(and(eq(listings.id, id), eq(listings.sellerId, user.id)))
+    .returning({ id: listings.id });
+  if (!updated) throw new HttpError(404, "Listing not found.");
+  return { ok: true };
+}
+
+async function myShop(req: Request) {
+  const user = await requireUser(req);
+  const seller = await getSeller(user.id);
+  const mine = await db
+    .select()
+    .from(listings)
+    .where(and(eq(listings.sellerId, user.id), eq(listings.active, true)))
+    .orderBy(desc(listings.createdAt));
+  const sales = await db
+    .select({
+      id: orders.id,
+      status: orders.status,
+      amountCents: orders.amountCents,
+      currency: orders.currency,
+      buyerName: orders.buyerName,
+      buyerEmail: orders.buyerEmail,
+      completedAt: orders.completedAt,
+      title: listings.title,
+    })
+    .from(orders)
+    .innerJoin(listings, eq(orders.listingId, listings.id))
+    .where(and(eq(orders.sellerId, user.id), eq(orders.status, "completed")))
+    .orderBy(desc(orders.completedAt))
+    .limit(50);
+  const pending = await db
+    .select({ id: orders.id, amountCents: orders.amountCents, title: listings.title, buyerName: orders.buyerName })
+    .from(orders)
+    .innerJoin(listings, eq(orders.listingId, listings.id))
+    .where(and(eq(orders.sellerId, user.id), eq(orders.status, "pending")))
+    .limit(50);
+  return { seller, listings: mine, sales, pending };
+}
+
+async function startCheckout(req: Request) {
+  if (!isPayPalConfigured()) throw new HttpError(503, "Checkout isn't connected to PayPal yet.");
+  const body = await readJson(req);
+  const listingId = Number(body.listingId);
+  if (!Number.isInteger(listingId)) throw new HttpError(400, "Choose a listing to buy.");
+
+  const [row] = await db
+    .select({ listing: listings, seller: sellers })
+    .from(listings)
+    .innerJoin(sellers, eq(listings.sellerId, sellers.userId))
+    .where(and(eq(listings.id, listingId), eq(listings.active, true)));
+  if (!row) throw new HttpError(404, "This listing is no longer available.");
+
+  const buyer = await getAuthUser(req);
+  if (buyer && buyer.id === row.seller.userId) throw new HttpError(409, "You can't buy your own listing.");
+
+  const origin = new URL(req.url).origin;
+  const order = await createOrder({
+    reference: `listing-${listingId}`,
+    title: row.listing.title,
+    amountCents: row.listing.priceCents,
+    currency: row.listing.currency,
+    payeeEmail: row.seller.paypalEmail,
+    returnUrl: `${origin}/?checkout=return&listing=${listingId}`,
+    cancelUrl: `${origin}/?checkout=cancel&listing=${listingId}`,
+  });
+
+  await db.insert(orders).values({
+    listingId,
+    sellerId: row.seller.userId,
+    paypalOrderId: order.id,
+    payeeEmail: row.seller.paypalEmail,
+    amountCents: row.listing.priceCents,
+    currency: row.listing.currency,
+  });
+
+  return { approveUrl: order.approveUrl };
+}
+
+async function completeCheckout(req: Request) {
+  const body = await readJson(req);
+  const paypalOrderId = str(body.orderId, 64);
+  if (!/^[A-Z0-9-]{5,64}$/i.test(paypalOrderId)) throw new HttpError(400, "Missing PayPal order.");
+
+  const [order] = await db.select().from(orders).where(eq(orders.paypalOrderId, paypalOrderId));
+  if (!order) throw new HttpError(404, "We couldn't find this order.");
+
+  const [listing] = await db.select({ title: listings.title }).from(listings).where(eq(listings.id, order.listingId));
+  const [seller] = await db.select({ displayName: sellers.displayName }).from(sellers).where(eq(sellers.userId, order.sellerId));
+  const summary = (status: string) => ({
+    status,
+    title: listing?.title ?? "Marketplace order",
+    sellerName: seller?.displayName ?? "the creator",
+    amountCents: order.amountCents,
+    currency: order.currency,
+  });
+
+  if (order.status === "completed") return summary("completed");
+
+  let result: PayPalOrder;
+  try {
+    result = await captureOrder(paypalOrderId);
+  } catch (err) {
+    if (err instanceof PayPalError && err.status === 409) {
+      // Not approved yet — let the buyer know rather than marking it failed.
+      throw new HttpError(409, err.message);
+    }
+    throw err;
+  }
+
+  const unit = result.purchase_units?.[0];
+  const capture = unit?.payments?.captures?.[0];
+  const paidCents = centsFromValue(capture?.amount.value);
+  const payee = unit?.payee?.email_address?.toLowerCase();
+
+  const amountOk = paidCents === order.amountCents && capture?.amount.currency_code === order.currency;
+  const payeeOk = !payee || payee === order.payeeEmail.toLowerCase();
+  let status = "failed";
+  if (capture && amountOk && payeeOk) {
+    status = capture.status === "COMPLETED" ? "completed" : capture.status === "PENDING" ? "pending" : "failed";
+  } else {
+    console.error("Capture mismatch", { paypalOrderId, paidCents, expected: order.amountCents, payeeOk });
+  }
+
+  const name = [result.payer?.name?.given_name, result.payer?.name?.surname].filter(Boolean).join(" ") || null;
+  await db
+    .update(orders)
+    .set({
+      status,
+      captureId: capture?.id ?? null,
+      buyerEmail: result.payer?.email_address ?? null,
+      buyerName: name,
+      completedAt: status === "completed" ? new Date() : null,
+    })
+    .where(eq(orders.id, order.id));
+
+  if (status === "failed") throw new HttpError(502, "PayPal didn't complete this payment. You haven't been charged.");
+  return summary(status);
+}
+
+// ---------- VIP vault ----------
+
+const VIP_PRICE_CENTS = 5000;
+const VIP_CURRENCY = "USD";
+const VIP_KINDS = ["Beat", "Plugin"];
+
+// The vault owner is anyone with the Identity "admin" role, or whose email is listed in VIP_OWNER_EMAIL.
+function isVipOwner(user: AuthUser | null) {
+  if (!user) return false;
+  if (user.roles.includes("admin")) return true;
+  const owners = (process.env.VIP_OWNER_EMAIL || "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return owners.includes(user.email.toLowerCase());
+}
+
+async function vipStatus(userId: string) {
+  const rows = await db
+    .select({ status: vipPurchases.status, completedAt: vipPurchases.completedAt })
+    .from(vipPurchases)
+    .where(and(eq(vipPurchases.userId, userId), inArray(vipPurchases.status, ["completed", "pending"])));
+  const done = rows.find((r) => r.status === "completed");
+  if (done) return { isVip: true, pending: false, since: done.completedAt };
+  return { isVip: false, pending: rows.length > 0, since: null };
+}
+
+async function requireVipAccess(req: Request) {
+  const user = await requireUser(req);
+  if (isVipOwner(user)) return user;
+  if (!(await vipStatus(user.id)).isVip) throw new HttpError(403, "Unlock VIP to download this.");
+  return user;
+}
+
+async function requireOwner(req: Request) {
+  const user = await requireUser(req);
+  if (!isVipOwner(user)) throw new HttpError(403, "Only the vault owner can do this.");
+  return user;
+}
+
+// Turn a Google Drive "share" link into a direct download link where possible.
+function directDownloadUrl(url: string) {
+  try {
+    const u = new URL(url);
+    if (u.hostname === "drive.google.com") {
+      const id = u.pathname.match(/\/file\/d\/([\w-]+)/)?.[1] || (u.pathname === "/open" ? u.searchParams.get("id") : null);
+      if (id) return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
+    }
+  } catch {
+    /* fall through */
+  }
+  return url;
+}
+
+function publicVipItem(i: typeof vipItems.$inferSelect) {
+  return { id: i.id, kind: i.kind, title: i.title, description: i.description, createdAt: i.createdAt };
+}
+
+async function vipOverview(req: Request) {
+  const user = await getAuthUser(req);
+  const items = await db.select().from(vipItems).where(eq(vipItems.active, true)).orderBy(desc(vipItems.createdAt));
+  const owner = isVipOwner(user);
+  const status = user && !owner ? await vipStatus(user.id) : { isVip: owner, pending: false, since: null };
+  return {
+    priceCents: VIP_PRICE_CENTS,
+    currency: VIP_CURRENCY,
+    paypalReady: isPayPalConfigured(),
+    loggedIn: !!user,
+    isOwner: owner,
+    isVip: owner || status.isVip,
+    pending: status.pending,
+    vipSince: status.since,
+    items: items.map(publicVipItem),
+  };
+}
+
+async function vipDownload(req: Request, id: number) {
+  await requireVipAccess(req);
+  const [item] = await db.select().from(vipItems).where(and(eq(vipItems.id, id), eq(vipItems.active, true)));
+  if (!item) throw new HttpError(404, "This item is no longer in the vault.");
+  return { url: directDownloadUrl(item.downloadUrl), title: item.title };
+}
+
+async function vipCheckout(req: Request) {
+  if (!isPayPalConfigured()) throw new HttpError(503, "Checkout isn't connected to PayPal yet.");
+  const user = await requireUser(req);
+  if (isVipOwner(user)) throw new HttpError(409, "You own the vault, so you already have access.");
+  const status = await vipStatus(user.id);
+  if (status.isVip) throw new HttpError(409, "You're already a VIP member.");
+  if (status.pending) throw new HttpError(409, "Your VIP payment is still processing with PayPal.");
+
+  const origin = new URL(req.url).origin;
+  const order = await createOrder({
+    reference: "vip-membership",
+    title: "NEXUS VIP membership (lifetime access)",
+    amountCents: VIP_PRICE_CENTS,
+    currency: VIP_CURRENCY,
+    returnUrl: `${origin}/?vip=return`,
+    cancelUrl: `${origin}/?vip=cancel`,
+  });
+  await db.insert(vipPurchases).values({
+    userId: user.id,
+    userEmail: user.email,
+    paypalOrderId: order.id,
+    amountCents: VIP_PRICE_CENTS,
+    currency: VIP_CURRENCY,
+  });
+  return { approveUrl: order.approveUrl };
+}
+
+async function vipCapture(req: Request) {
+  const body = await readJson(req);
+  const paypalOrderId = str(body.orderId, 64);
+  if (!/^[A-Z0-9-]{5,64}$/i.test(paypalOrderId)) throw new HttpError(400, "Missing PayPal order.");
+  const [purchase] = await db.select().from(vipPurchases).where(eq(vipPurchases.paypalOrderId, paypalOrderId));
+  if (!purchase) throw new HttpError(404, "We couldn't find this payment.");
+  if (purchase.status === "completed") return { status: "completed" };
+
+  let result: PayPalOrder;
+  try {
+    result = await captureOrder(paypalOrderId);
+  } catch (err) {
+    if (err instanceof PayPalError && err.status === 409) throw new HttpError(409, err.message);
+    throw err;
+  }
+  const capture = result.purchase_units?.[0]?.payments?.captures?.[0];
+  const amountOk =
+    centsFromValue(capture?.amount.value) === purchase.amountCents && capture?.amount.currency_code === purchase.currency;
+  let status = "failed";
+  if (capture && amountOk) {
+    status = capture.status === "COMPLETED" ? "completed" : capture.status === "PENDING" ? "pending" : "failed";
+  } else {
+    console.error("VIP capture mismatch", { paypalOrderId, expected: purchase.amountCents });
+  }
+  await db
+    .update(vipPurchases)
+    .set({ status, captureId: capture?.id ?? null, completedAt: status === "completed" ? new Date() : null })
+    .where(eq(vipPurchases.id, purchase.id));
+  if (status === "failed") throw new HttpError(502, "PayPal didn't complete this payment. You haven't been charged.");
+  return { status };
+}
+
+async function vipManage(req: Request) {
+  await requireOwner(req);
+  const items = await db.select().from(vipItems).where(eq(vipItems.active, true)).orderBy(desc(vipItems.createdAt));
+  const members = await db
+    .select({ email: vipPurchases.userEmail, amountCents: vipPurchases.amountCents, completedAt: vipPurchases.completedAt })
+    .from(vipPurchases)
+    .where(eq(vipPurchases.status, "completed"))
+    .orderBy(desc(vipPurchases.completedAt))
+    .limit(200);
+  const [{ total, count }] = await db
+    .select({ total: sql<number>`coalesce(sum(${vipPurchases.amountCents}), 0)::int`, count: sql<number>`count(*)::int` })
+    .from(vipPurchases)
+    .where(eq(vipPurchases.status, "completed"));
+  return { items, members, memberCount: count, revenueCents: total, currency: VIP_CURRENCY };
+}
+
+async function vipAddItem(req: Request) {
+  await requireOwner(req);
+  const body = await readJson(req);
+  const kind = VIP_KINDS.includes(str(body.kind, 20)) ? str(body.kind, 20) : "Beat";
+  const title = str(body.title, 100);
+  const description = str(body.description, 1000);
+  const downloadUrl = str(body.downloadUrl, 2000);
+  if (title.length < 2) throw new HttpError(422, "Give this item a name.");
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(downloadUrl);
+  } catch {
+    /* invalid */
+  }
+  if (!parsed || parsed.protocol !== "https:") throw new HttpError(422, "Paste the Google Drive share link (starting with https://).");
+  const [item] = await db.insert(vipItems).values({ kind, title, description, downloadUrl }).returning();
+  return item;
+}
+
+async function vipRemoveItem(req: Request, id: number) {
+  await requireOwner(req);
+  const [updated] = await db.update(vipItems).set({ active: false }).where(eq(vipItems.id, id)).returning({ id: vipItems.id });
+  if (!updated) throw new HttpError(404, "Item not found.");
+  return { ok: true };
+}
+
+// ---------- router ----------
+
+function sameOrigin(req: Request) {
+  const origin = req.headers.get("origin");
+  if (!origin) return true;
+  return origin === new URL(req.url).origin;
+}
+
+async function route(req: Request): Promise<unknown> {
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/\/+$/, "");
+  const method = req.method.toUpperCase();
+
+  if (method !== "GET" && !sameOrigin(req)) throw new HttpError(403, "Cross-site request blocked.");
+
+  if (path === "/api/me" && method === "GET") return me(req);
+  if (path === "/api/seller" && method === "PUT") return saveSeller(req);
+  if (path === "/api/listings" && method === "GET") return listListings();
+  if (path === "/api/listings" && method === "POST") return createListing(req);
+  if (path === "/api/shop" && method === "GET") return myShop(req);
+  if (path === "/api/checkout" && method === "POST") return startCheckout(req);
+  if (path === "/api/checkout/capture" && method === "POST") return completeCheckout(req);
+
+  if (path === "/api/vip" && method === "GET") return vipOverview(req);
+  if (path === "/api/vip/checkout" && method === "POST") return vipCheckout(req);
+  if (path === "/api/vip/capture" && method === "POST") return vipCapture(req);
+  if (path === "/api/vip/manage" && method === "GET") return vipManage(req);
+  if (path === "/api/vip/items" && method === "POST") return vipAddItem(req);
+  const vipMatch = path.match(/^\/api\/vip\/items\/(\d+)(\/download)?$/);
+  if (vipMatch && vipMatch[2] && method === "GET") return vipDownload(req, Number(vipMatch[1]));
+  if (vipMatch && !vipMatch[2] && method === "DELETE") return vipRemoveItem(req, Number(vipMatch[1]));
+
+  const listingMatch = path.match(/^\/api\/listings\/(\d+)$/);
+  if (listingMatch && method === "DELETE") return removeListing(req, Number(listingMatch[1]));
+
+  throw new HttpError(404, "Not found.");
+}
+
+export default async (req: Request, _context: Context) => {
+  try {
+    const data = await route(req);
+    return Response.json(data, { headers: { "Cache-Control": "no-store" } });
+  } catch (err) {
+    if (err instanceof HttpError) return Response.json({ error: err.message }, { status: err.status });
+    if (err instanceof PayPalError) return Response.json({ error: err.message }, { status: err.status });
+    console.error(err);
+    return Response.json({ error: "Something went wrong. Please try again." }, { status: 500 });
+  }
+};

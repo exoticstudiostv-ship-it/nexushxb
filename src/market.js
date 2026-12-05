@@ -1,0 +1,814 @@
+import {
+  AuthError,
+  MissingIdentityError,
+  acceptInvite,
+  getUser,
+  handleAuthCallback,
+  login,
+  logout,
+  onAuthChange,
+  requestPasswordRecovery,
+  signup,
+  updateUser,
+} from "@netlify/identity";
+
+// ---------- helpers ----------
+
+const $ = (id) => document.getElementById(id);
+const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
+const money = (cents, currency = "USD") =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency }).format(cents / 100);
+const notify = (msg) => window.toast?.(msg);
+
+const ROLES = ["Artist / Musician", "Producer / Engineer", "DJ", "Video / Visual Creator", "Other creative"];
+const CATEGORIES = ["Beats", "Mixing & mastering", "Visuals & design", "Video", "Vocals & features", "Lessons", "Service"];
+const CATEGORY_ICONS = {
+  Beats: "♫",
+  "Mixing & mastering": "🎚️",
+  "Visuals & design": "🎨",
+  Video: "🎬",
+  "Vocals & features": "🎙️",
+  Lessons: "📚",
+  Service: "✧",
+};
+
+let currentUser = null;
+let seller = null;
+let paypalReady = false;
+let listingsCache = [];
+
+function openC(title, html) {
+  $("cTitle").textContent = title;
+  $("cBody").innerHTML = html;
+  $("cmodal").classList.add("show");
+  $("cBody").querySelector("input:not([type=hidden]),textarea,select")?.focus();
+}
+function closeC() {
+  $("cmodal").classList.remove("show");
+}
+
+function setError(form, msg) {
+  const el = form.querySelector(".form-err");
+  if (el) el.textContent = msg || "";
+}
+
+function setBusy(form, busy, label) {
+  const btn = form.querySelector("button[type=submit]");
+  if (!btn) return;
+  if (busy) {
+    btn.dataset.label = btn.textContent;
+    btn.textContent = label || "Working…";
+  } else if (btn.dataset.label) {
+    btn.textContent = btn.dataset.label;
+  }
+  btn.disabled = busy;
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    credentials: "same-origin",
+    ...opts,
+    headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) },
+  });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    /* non-JSON response */
+  }
+  if (!res.ok) {
+    const err = new Error(data?.error || "Something went wrong. Please try again.");
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+function authMessage(err) {
+  if (err instanceof MissingIdentityError) return "Accounts aren't switched on for this site yet. Please try again soon.";
+  const msg = err?.message || "";
+  if (/not confirmed/i.test(msg)) return "Confirm your email first. Check your inbox for the link we sent you.";
+  if (/already (been )?registered|already exists/i.test(msg)) return "That email already has an account. Log in instead.";
+  if (err instanceof AuthError) {
+    if (err.status === 401 || /invalid|no user/i.test(msg)) return "That email and password don't match.";
+    if (err.status === 403) return "New signups are closed right now.";
+    if (err.status === 429) return "Too many attempts. Wait a few minutes and try again.";
+    if (err.status === 422) return msg || "Check your email and password and try again.";
+  }
+  return msg || "Something went wrong. Please try again.";
+}
+
+const displayName = (u) => (u?.name || u?.email?.split("@")[0] || "Creator").trim();
+const creativeRole = (u) => u?.userMetadata?.creative_role || "Creator";
+const initials = (u) =>
+  displayName(u)
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase() || "Y";
+
+// ---------- accounts ----------
+
+let afterAuth = null;
+
+function roleOptions(selected) {
+  return ROLES.map((r) => `<option${r === selected ? " selected" : ""}>${esc(r)}</option>`).join("");
+}
+
+function openAuth(mode = "signup", note = "") {
+  if (currentUser && mode !== "reset" && mode !== "invite") return openAccount();
+  const tabs = `<div class="tabs"><button type="button" class="${mode === "signup" ? "on" : ""}" data-mode="signup">Join Nexus</button><button type="button" class="${mode === "login" ? "on" : ""}" data-mode="login">Log in</button></div>`;
+  const noteHtml = note ? `<p class="form-note">${esc(note)}</p>` : "";
+
+  if (mode === "signup") {
+    openC(
+      "Join the creative community",
+      `${tabs}${noteHtml}<form id="authForm" novalidate>
+        <label class="field">Your name<input name="name" autocomplete="name" required maxlength="60" placeholder="How the community will see you"></label>
+        <label class="field">Email address<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+        <label class="field">Password<input name="password" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters"></label>
+        <label class="field">What do you create?<select name="role">${roleOptions()}</select></label>
+        <p class="form-err" role="alert"></p>
+        <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn">Create account</button></div>
+      </form>`,
+    );
+  } else if (mode === "login") {
+    openC(
+      "Welcome back",
+      `${tabs}${noteHtml}<form id="authForm" novalidate>
+        <label class="field">Email address<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+        <label class="field">Password<input name="password" type="password" autocomplete="current-password" required></label>
+        <p class="form-note"><button type="button" class="linkish" data-mode="forgot">Forgot your password?</button></p>
+        <p class="form-err" role="alert"></p>
+        <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn">Log in</button></div>
+      </form>`,
+    );
+  } else if (mode === "forgot") {
+    openC(
+      "Reset your password",
+      `<p class="form-note">Enter the email you joined with and we'll send you a link to choose a new password.</p><form id="authForm" novalidate>
+        <label class="field">Email address<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+        <p class="form-err" role="alert"></p>
+        <div class="modal-actions"><button type="button" class="btn ghost" data-mode="login">Back to log in</button><button type="submit" class="btn">Send reset link</button></div>
+      </form>`,
+    );
+  } else if (mode === "reset" || mode === "invite") {
+    openC(
+      mode === "reset" ? "Choose a new password" : "Finish setting up your account",
+      `<form id="authForm" novalidate>
+        <label class="field">New password<input name="password" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters"></label>
+        <p class="form-err" role="alert"></p>
+        <div class="modal-actions"><button type="submit" class="btn">Save password</button></div>
+      </form>`,
+    );
+  }
+
+  const body = $("cBody");
+  body.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => openAuth(b.dataset.mode, note)));
+  body.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", closeC));
+  $("authForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitAuth(mode, e.currentTarget);
+  });
+}
+
+async function submitAuth(mode, form) {
+  const f = Object.fromEntries(new FormData(form));
+  const email = String(f.email || "").trim();
+  const password = String(f.password || "");
+  setError(form, "");
+
+  if ((mode === "signup" || mode === "login" || mode === "forgot") && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return setError(form, "Enter a valid email address.");
+  }
+  if (mode === "signup" && String(f.name || "").trim().length < 2) return setError(form, "Add your name.");
+  if ((mode === "signup" || mode === "reset" || mode === "invite") && password.length < 8) {
+    return setError(form, "Use a password with at least 8 characters.");
+  }
+  if (mode === "login" && !password) return setError(form, "Enter your password.");
+
+  setBusy(form, true);
+  try {
+    if (mode === "signup") {
+      const user = await signup(email, password, { full_name: String(f.name).trim(), creative_role: f.role });
+      if (user.confirmedAt) {
+        await finishLogin(user, `Welcome to Nexus, ${displayName(user)}!`);
+      } else {
+        openC(
+          "Check your inbox",
+          `<div class="center"><div class="big-ico">✉</div><p>We sent a confirmation link to <b>${esc(email)}</b>.</p><p class="muted" style="font-size:13px">Click it to activate your account and you'll be logged in automatically. If it's not there in a few minutes, check your spam folder.</p><button class="btn" onclick="closeC()">Got it</button></div>`,
+        );
+      }
+    } else if (mode === "login") {
+      const user = await login(email, password);
+      await finishLogin(user, `Welcome back, ${displayName(user)}!`);
+    } else if (mode === "forgot") {
+      await requestPasswordRecovery(email);
+      openC(
+        "Check your inbox",
+        `<div class="center"><div class="big-ico">✉</div><p>If an account exists for <b>${esc(email)}</b>, a password reset link is on its way.</p><button class="btn" onclick="closeC()">Got it</button></div>`,
+      );
+    } else if (mode === "reset") {
+      await updateUser({ password });
+      closeC();
+      notify("Password updated. You're logged in.");
+      await refreshAccount();
+    } else if (mode === "invite") {
+      const user = await acceptInvite(pendingInviteToken, password);
+      pendingInviteToken = null;
+      await finishLogin(user, `Welcome to Nexus, ${displayName(user)}!`);
+    }
+  } catch (err) {
+    setError(form, authMessage(err));
+  } finally {
+    setBusy(form, false);
+  }
+}
+
+async function finishLogin(user, message) {
+  currentUser = user;
+  closeC();
+  notify(message);
+  await refreshAccount();
+  const next = afterAuth;
+  afterAuth = null;
+  if (next) next();
+}
+
+function requireAccount(note, next) {
+  if (currentUser) return true;
+  afterAuth = next;
+  openAuth("signup", note);
+  return false;
+}
+
+function openAccount() {
+  if (!currentUser) return openAuth("login");
+  const u = currentUser;
+  openC(
+    "Your account",
+    `<div class="post-head" style="margin-bottom:14px"><div class="avatar" style="width:52px;height:52px;font-size:19px">${esc(initials(u))}</div><div class="meta"><strong style="font-size:16px">${esc(displayName(u))}</strong><small>${esc(u.email)} · ${esc(creativeRole(u))}</small></div></div>
+    <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap"><button type="button" class="btn ghost" id="acctLogout">Log out</button><span style="display:flex;gap:8px"><button type="button" class="btn ghost" id="acctProfile">View profile</button><button type="button" class="btn" id="acctEdit">Edit profile</button></span></div>`,
+  );
+  $("acctLogout").addEventListener("click", doLogout);
+  $("acctProfile").addEventListener("click", () => {
+    closeC();
+    window.go?.("profile");
+  });
+  $("acctEdit").addEventListener("click", openProfileEditor);
+}
+
+function openProfileEditor() {
+  if (!requireAccount("Create an account to set up your profile.", openProfileEditor)) return;
+  const u = currentUser;
+  const role = creativeRole(u);
+  const roles = ROLES.includes(role) ? ROLES : [role, ...ROLES];
+  openC(
+    "Edit your profile",
+    `<form id="profileForm" novalidate>
+      <label class="field">Display name<input name="name" maxlength="60" required value="${esc(displayName(u))}"></label>
+      <label class="field">What do you create?<select name="role">${roles.map((r) => `<option${r === role ? " selected" : ""}>${esc(r)}</option>`).join("")}</select></label>
+      <label class="field">Bio<textarea name="bio" maxlength="500" placeholder="What you make, what you're looking for, where people can find your work…">${esc(u.userMetadata?.bio || "")}</textarea></label>
+      <p class="form-err" role="alert"></p>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn">Save profile</button></div>
+    </form>`,
+  );
+  $("cBody").querySelector("[data-close]").addEventListener("click", closeC);
+  $("profileForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const f = Object.fromEntries(new FormData(form));
+    const name = String(f.name || "").trim();
+    if (name.length < 2) return setError(form, "Add your display name.");
+    setBusy(form, true, "Saving…");
+    try {
+      currentUser = await updateUser({ data: { full_name: name, creative_role: f.role, bio: String(f.bio || "").trim() } });
+      closeC();
+      renderAccount();
+      notify("Profile saved.");
+    } catch (err) {
+      setError(form, authMessage(err));
+    } finally {
+      setBusy(form, false);
+    }
+  });
+}
+
+async function doLogout() {
+  try {
+    await logout();
+  } catch {
+    /* session is cleared locally either way */
+  }
+  currentUser = null;
+  seller = null;
+  closeC();
+  renderAccount();
+  renderShop(null);
+  loadVip();
+  notify("You're logged out.");
+}
+
+function renderAccount() {
+  const u = currentUser;
+  const join = $("joinBtn");
+  const avatar = $("topAvatar");
+  if (join) join.style.display = u ? "none" : "";
+  if (avatar) {
+    avatar.textContent = u ? initials(u) : "Y";
+    avatar.title = u ? `${displayName(u)} · Account` : "Join or log in";
+  }
+  document.querySelectorAll(".composer .avatar").forEach((a) => (a.textContent = u ? initials(u) : "Y"));
+
+  const profile = $("page-profile")?.querySelector(".panel");
+  if (!profile) return;
+  if (!u) {
+    profile.innerHTML = `<div class="center"><div class="big-ico">◉</div><h3>Claim your spot on Nexus</h3><p class="muted">Create a free account to build your creative profile, sell in the marketplace and connect with collaborators.</p><button class="btn" data-auth="signup">Join Nexus</button> <button class="btn ghost" data-auth="login">Log in</button></div>`;
+    profile.querySelectorAll("[data-auth]").forEach((b) => b.addEventListener("click", () => openAuth(b.dataset.auth)));
+    return;
+  }
+  const bio = u.userMetadata?.bio;
+  profile.innerHTML = `<div class="post-head"><div class="avatar" style="width:62px;height:62px;font-size:22px">${esc(initials(u))}</div><div class="meta"><strong style="font-size:18px">${esc(displayName(u))}</strong><small>${esc(u.email)} · ${esc(creativeRole(u))}</small></div><button class="btn small ghost" id="profileEdit">Edit profile</button></div><p class="${bio ? "" : "muted"}" style="white-space:pre-line">${esc(bio || "Tell the community what you create, what you're looking for and where people can find your work.")}</p><span class="pill">${esc(creativeRole(u))}</span>${seller ? '<span class="pill">Marketplace seller</span>' : ""}${vip?.isOwner ? '<span class="pill" style="border-color:#f3c96966;color:#fbe7b5">◆ VIP vault owner</span>' : vip?.isVip ? '<span class="pill" style="border-color:#f3c96966;color:#fbe7b5">◆ VIP member</span>' : ""}<span class="pill">Member since ${esc(new Date(u.createdAt || Date.now()).toLocaleDateString("en-US", { month: "short", year: "numeric" }))}</span>`;
+  $("profileEdit").addEventListener("click", openProfileEditor);
+}
+
+// ---------- marketplace ----------
+
+async function refreshAccount() {
+  try {
+    const me = await api("/api/me");
+    seller = me.seller;
+    paypalReady = !!me.paypalReady;
+  } catch {
+    seller = null;
+  }
+  renderAccount();
+  await Promise.all([loadShop(), loadVip()]);
+}
+
+async function loadListings() {
+  const list = $("marketList");
+  if (!list) return;
+  try {
+    listingsCache = await api("/api/listings");
+  } catch {
+    list.innerHTML = `<p class="muted" style="margin:6px 0">We couldn't load listings right now. <button class="linkish" id="retryListings">Try again</button></p>`;
+    $("retryListings").addEventListener("click", loadListings);
+    return;
+  }
+  if (!listingsCache.length) {
+    list.innerHTML = `<div class="center" style="padding:14px 0"><div class="big-ico">◈</div><p class="muted">No listings yet. Be the first creator to sell here.</p><button class="btn small" data-new-listing>＋ Create listing</button></div>`;
+  } else {
+    list.innerHTML = listingsCache
+      .map(
+        (l) => `<div class="market-item"><div class="market-thumb">${CATEGORY_ICONS[l.category] || "✧"}</div><div class="meta"><strong>${esc(l.title)}</strong><p>${esc(l.category)} · ${esc(l.sellerName)}</p><b>${money(l.priceCents, l.currency)}</b></div><button class="btn small" data-view="${l.id}">View</button></div>`,
+      )
+      .join("");
+  }
+  list.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => openListing(Number(b.dataset.view))));
+  list.querySelector("[data-new-listing]")?.addEventListener("click", openListingForm);
+}
+
+function openListing(id) {
+  const l = listingsCache.find((x) => x.id === id);
+  if (!l) return;
+  const own = currentUser && currentUser.id === l.sellerId;
+  const action = own
+    ? `<p class="form-note">This is your listing.</p>`
+    : paypalReady
+      ? `<button class="pp-btn" id="buyBtn">Buy with PayPal</button><p class="form-note center" style="margin-top:10px">Payment goes directly to ${esc(l.sellerName)}.</p>`
+      : `<button class="pp-btn" disabled>Buy with PayPal</button><p class="form-note center" style="margin-top:10px">Checkout isn't connected yet. Check back soon.</p>`;
+  openC(
+    l.title,
+    `<div class="detail-meta"><span class="pill">${esc(l.category)}</span><span class="pill">by ${esc(l.sellerName)}</span></div><div class="price-lg">${money(l.priceCents, l.currency)}</div>${l.description ? `<p style="white-space:pre-line;color:#dddbe7">${esc(l.description)}</p>` : ""}<p class="form-err" role="alert"></p>${action}`,
+  );
+  $("buyBtn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "Opening PayPal…";
+    try {
+      const { approveUrl } = await api("/api/checkout", { method: "POST", body: JSON.stringify({ listingId: id }) });
+      window.location.href = approveUrl;
+    } catch (err) {
+      $("cBody").querySelector(".form-err").textContent = err.message;
+      btn.disabled = false;
+      btn.textContent = "Buy with PayPal";
+    }
+  });
+}
+
+function openListingForm() {
+  if (!requireAccount("Create a free account to start selling on Nexus.", openListingForm)) return;
+  if (!seller) return openSellerSetup(openListingForm);
+  openC(
+    "Create a marketplace listing",
+    `<form id="listingForm" novalidate>
+      <label class="field">Title<input name="title" maxlength="100" required placeholder="e.g. Custom beat production"></label>
+      <label class="field">Category<select name="category">${CATEGORIES.map((c) => `<option>${esc(c)}</option>`).join("")}</select></label>
+      <label class="field">Price (USD)<input name="price" inputmode="decimal" required placeholder="50"></label>
+      <label class="field">Description<textarea name="description" maxlength="1000" placeholder="What buyers get, turnaround time, how you'll deliver…"></textarea></label>
+      <p class="form-err" role="alert"></p>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn">Publish listing</button></div>
+    </form>`,
+  );
+  $("cBody").querySelector("[data-close]").addEventListener("click", closeC);
+  $("listingForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    setError(form, "");
+    setBusy(form, true, "Publishing…");
+    try {
+      await api("/api/listings", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+      closeC();
+      notify("Your listing is live.");
+      await Promise.all([loadListings(), loadShop()]);
+    } catch (err) {
+      if (err.status === 401) return openAuth("login", "Your session expired. Log in again to continue.");
+      setError(form, err.message);
+    } finally {
+      setBusy(form, false);
+    }
+  });
+}
+
+function openSellerSetup(next) {
+  if (!requireAccount("Create a free account to start selling on Nexus.", () => openSellerSetup(next))) return;
+  openC(
+    seller ? "Shop settings" : "Set up your shop",
+    `<p class="form-note">Buyers pay you directly through PayPal. Use the email address of the PayPal account where you want to receive payments.</p><form id="sellerForm" novalidate>
+      <label class="field">Shop name<input name="displayName" maxlength="60" required value="${esc(seller?.displayName || displayName(currentUser))}"></label>
+      <label class="field">PayPal email<input name="paypalEmail" type="email" required value="${esc(seller?.paypalEmail || currentUser.email || "")}"></label>
+      <p class="form-err" role="alert"></p>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn">${next ? "Continue" : "Save"}</button></div>
+    </form>`,
+  );
+  $("cBody").querySelector("[data-close]").addEventListener("click", closeC);
+  $("sellerForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    setError(form, "");
+    setBusy(form, true, "Saving…");
+    try {
+      seller = await api("/api/seller", { method: "PUT", body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+      renderAccount();
+      await Promise.all([loadShop(), loadListings()]);
+      if (next) next();
+      else {
+        closeC();
+        notify("Shop settings saved.");
+      }
+    } catch (err) {
+      if (err.status === 401) return openAuth("login", "Your session expired. Log in again to continue.");
+      setError(form, err.message);
+    } finally {
+      setBusy(form, false);
+    }
+  });
+}
+
+async function loadShop() {
+  if (!currentUser || !seller) return renderShop(null);
+  try {
+    renderShop(await api("/api/shop"));
+  } catch {
+    renderShop(null);
+  }
+}
+
+function renderShop(shop) {
+  const panel = $("shopPanel");
+  if (!panel) return;
+  if (!shop || !shop.seller) {
+    panel.innerHTML = "";
+    return;
+  }
+  const items = shop.listings.length
+    ? shop.listings
+        .map(
+          (l) => `<div class="shop-row"><span>${esc(l.title)}<small>${money(l.priceCents, l.currency)}</small></span><button class="btn small ghost" data-remove="${l.id}">Remove</button></div>`,
+        )
+        .join("")
+    : `<p class="muted" style="font-size:12px">No active listings.</p>`;
+  const sales = [
+    ...shop.pending.map(
+      (s) => `<div class="shop-row"><span>${esc(s.title)}<small>${esc(s.buyerName || "Buyer")} · processing</small></span><b>${money(s.amountCents)}</b></div>`,
+    ),
+    ...shop.sales.map(
+      (s) => `<div class="shop-row"><span>${esc(s.title)}<small>${esc(s.buyerName || s.buyerEmail || "Buyer")}${s.completedAt ? " · " + esc(new Date(s.completedAt).toLocaleDateString()) : ""}</small></span><b class="ok">${money(s.amountCents, s.currency)}</b></div>`,
+    ),
+  ].join("");
+  panel.innerHTML = `<div class="shop"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><h3>${esc(shop.seller.displayName)} · Your shop</h3><small class="muted">Payouts to ${esc(shop.seller.paypalEmail)}</small></div><button class="btn small ghost" id="shopSettings">Shop settings</button></div><div class="shop-cols"><div><h4>Your listings</h4>${items}</div><div><h4>Sales</h4>${sales || '<p class="muted" style="font-size:12px">No sales yet.</p>'}</div></div></div>`;
+  $("shopSettings").addEventListener("click", () => openSellerSetup());
+  panel.querySelectorAll("[data-remove]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (!confirm("Remove this listing from the marketplace?")) return;
+      b.disabled = true;
+      try {
+        await api(`/api/listings/${b.dataset.remove}`, { method: "DELETE" });
+        notify("Listing removed.");
+        await Promise.all([loadShop(), loadListings()]);
+      } catch (err) {
+        notify(err.message);
+        b.disabled = false;
+      }
+    }),
+  );
+}
+
+async function handleCheckoutReturn() {
+  const params = new URLSearchParams(location.search);
+  const state = params.get("checkout");
+  if (!state) return;
+  const orderId = params.get("token");
+  history.replaceState(null, "", location.pathname + location.hash);
+  window.go?.("market");
+  if (state === "cancel") return notify("Checkout cancelled. You haven't been charged.");
+  if (state !== "return" || !orderId) return;
+
+  openC("Completing your purchase", `<div class="center"><div class="spinner"></div><p class="muted">Confirming your payment with PayPal…</p></div>`);
+  try {
+    const r = await api("/api/checkout/capture", { method: "POST", body: JSON.stringify({ orderId }) });
+    const done = r.status === "completed";
+    openC(
+      done ? "Payment complete" : "Payment processing",
+      `<div class="center"><div class="big-ico">${done ? "✓" : "⏳"}</div><p><b>${esc(r.title)}</b> from ${esc(r.sellerName)}</p><div class="price-lg">${money(r.amountCents, r.currency)}</div><p class="muted" style="font-size:13px">${done ? `PayPal will email your receipt. ${esc(r.sellerName)} will be in touch to deliver your order.` : "PayPal is still processing this payment. You'll get an email from PayPal once it clears."}</p><button class="btn" onclick="closeC()">Done</button></div>`,
+    );
+    loadShop();
+  } catch (err) {
+    openC("Payment not completed", `<div class="center"><div class="big-ico">!</div><p>${esc(err.message)}</p><button class="btn" onclick="closeC()">Close</button></div>`);
+  }
+}
+
+// ---------- VIP vault ----------
+
+let vip = null;
+let vipManageData = null;
+let vipFilter = "All";
+const VIP_ICONS = { Beat: "♫", Plugin: "🎛️" };
+
+async function loadVip() {
+  try {
+    vip = await api("/api/vip");
+  } catch {
+    vip = null;
+  }
+  vipManageData = null;
+  if (vip?.isOwner) {
+    try {
+      vipManageData = await api("/api/vip/manage");
+    } catch {
+      /* owner stats are optional */
+    }
+  }
+  renderVip();
+  renderAccount();
+}
+
+function openVip() {
+  window.go?.("profile");
+  setTimeout(() => $("vipPanel")?.scrollIntoView({ behavior: "smooth", block: "start" }), 250);
+}
+
+function renderVip() {
+  const panel = $("vipPanel");
+  if (!panel) return;
+  if (!vip) {
+    panel.innerHTML = `<div class="vip-in"><span class="vip-badge">◆ VIP VAULT</span><p class="muted">We couldn't load the VIP vault right now. <button class="linkish" id="vipRetry">Try again</button></p></div>`;
+    $("vipRetry").addEventListener("click", loadVip);
+    return;
+  }
+  const price = money(vip.priceCents, vip.currency);
+  const beats = vip.items.filter((i) => i.kind === "Beat").length;
+  const plugins = vip.items.filter((i) => i.kind === "Plugin").length;
+  const unlocked = vip.isVip;
+
+  let side;
+  if (vip.isOwner) {
+    side = `<div class="vip-price"><button class="btn gold" id="vipAdd">＋ Add plugin or beat</button></div>`;
+  } else if (unlocked) {
+    side = `<div class="vip-price"><span class="pill" style="border-color:#f3c96966;color:#fbe7b5">✓ VIP member${vip.vipSince ? " since " + esc(new Date(vip.vipSince).toLocaleDateString("en-US", { month: "short", year: "numeric" })) : ""}</span></div>`;
+  } else {
+    const btn = vip.pending
+      ? `<button class="btn gold" disabled>Payment processing…</button>`
+      : vip.paypalReady
+        ? `<button class="btn gold" id="vipUnlock">Unlock VIP · ${price}</button>`
+        : `<button class="btn gold" disabled>Unlock VIP · ${price}</button>`;
+    side = `<div class="vip-price"><b>${price}</b><small>ONE-TIME · LIFETIME ACCESS</small><div style="margin-top:10px">${btn}</div>${!vip.paypalReady && !vip.pending ? '<p class="form-note" style="margin:8px 0 0">Checkout opens soon.</p>' : ""}</div>`;
+  }
+
+  const sub = vip.isOwner
+    ? "You run this vault. Add your plugins and beats with their Google Drive links. Only paying VIP members can download them."
+    : unlocked
+      ? "You're in. Every plugin and beat in the vault is yours to download, including everything added later."
+      : `Exclusive plugins and beats. Pay ${price} once and download everything in the vault, plus every new drop.`;
+
+  const owner =
+    vip.isOwner && vipManageData
+      ? `<div class="vip-owner"><div class="vip-stat"><b>${vipManageData.memberCount}</b><small>VIP members</small></div><div class="vip-stat"><b>${money(vipManageData.revenueCents, vipManageData.currency)}</b><small>Total earned</small></div><div class="vip-stat"><b>${vip.items.length}</b><small>Items in vault</small></div></div>`
+      : "";
+
+  const shown = vip.items.filter((i) => vipFilter === "All" || i.kind === vipFilter);
+  const rows = shown.length
+    ? shown
+        .map((i) => {
+          const action = vip.isOwner
+            ? `<span style="display:flex;gap:6px"><button class="btn small ghost" data-vip-dl="${i.id}">Download</button><button class="btn small ghost" data-vip-rm="${i.id}">Remove</button></span>`
+            : unlocked
+              ? `<button class="btn small gold" data-vip-dl="${i.id}">⬇ Download</button>`
+              : `<span class="vip-lock">🔒 VIP</span>`;
+          return `<div class="vip-item"><div class="vip-thumb${i.kind === "Plugin" ? " plugin" : ""}">${VIP_ICONS[i.kind] || "◆"}</div><div class="meta"><strong>${esc(i.title)}</strong><p>${esc(i.kind)}${i.description ? " · " + esc(i.description) : ""}</p></div>${action}</div>`;
+        })
+        .join("")
+    : `<p class="muted" style="font-size:13px;margin:10px 0">${vip.isOwner ? "Your vault is empty. Add your first plugin or beat." : vip.items.length ? "Nothing here in this category yet." : "The first drops are on the way. Check back soon."}</p>`;
+
+  const filters = ["All", "Beat", "Plugin"]
+    .map((f) => `<button type="button" class="${vipFilter === f ? "on" : ""}" data-vip-filter="${f}">${f === "All" ? `All (${vip.items.length})` : f === "Beat" ? `Beats (${beats})` : `Plugins (${plugins})`}</button>`)
+    .join("");
+
+  const members =
+    vip.isOwner && vipManageData?.members.length
+      ? `<details style="margin-top:12px"><summary class="muted" style="cursor:pointer;font-size:12px">Recent VIP members</summary>${vipManageData.members
+          .map((m) => `<div class="shop-row"><span>${esc(m.email)}<small>${m.completedAt ? esc(new Date(m.completedAt).toLocaleDateString()) : ""}</small></span><b class="ok">${money(m.amountCents, vipManageData.currency)}</b></div>`)
+          .join("")}</details>`
+      : "";
+
+  panel.innerHTML = `<div class="vip-in"><div class="vip-head"><div><span class="vip-badge">◆ VIP VAULT</span><h3>Plugins &amp; beats</h3><p class="vip-sub">${esc(sub)}</p></div>${side}</div>${
+    !unlocked ? '<div class="vip-perks"><span>♫ Exclusive beats</span><span>🎛️ Production plugins</span><span>⬇ Instant downloads</span><span>✦ Future drops included</span></div>' : ""
+  }${owner}<div class="vip-filter">${filters}</div><div>${rows}</div>${members}</div>`;
+
+  panel.querySelectorAll("[data-vip-filter]").forEach((b) =>
+    b.addEventListener("click", () => {
+      vipFilter = b.dataset.vipFilter;
+      renderVip();
+    }),
+  );
+  panel.querySelectorAll("[data-vip-dl]").forEach((b) => b.addEventListener("click", () => vipDownload(Number(b.dataset.vipDl), b)));
+  panel.querySelectorAll("[data-vip-rm]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (!confirm("Remove this item from the VIP vault?")) return;
+      b.disabled = true;
+      try {
+        await api(`/api/vip/items/${b.dataset.vipRm}`, { method: "DELETE" });
+        notify("Removed from the vault.");
+        await loadVip();
+      } catch (err) {
+        notify(err.message);
+        b.disabled = false;
+      }
+    }),
+  );
+  $("vipAdd")?.addEventListener("click", openVipItemForm);
+  $("vipUnlock")?.addEventListener("click", startVipCheckout);
+}
+
+async function vipDownload(id, btn) {
+  // Open the tab right away so popup blockers allow it, then point it at the file.
+  const tab = window.open("", "_blank");
+  btn.disabled = true;
+  try {
+    const { url } = await api(`/api/vip/items/${id}/download`);
+    if (tab) tab.location.href = url;
+    else window.location.href = url;
+  } catch (err) {
+    tab?.close();
+    if (err.status === 401) openAuth("login", "Log in again to download your VIP files.");
+    else notify(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function startVipCheckout() {
+  if (!requireAccount("Create a free account, then unlock VIP to download every plugin and beat.", startVipCheckout)) return;
+  if (vip?.isVip) return openVip();
+  openC("Unlock VIP", `<div class="center"><div class="spinner"></div><p class="muted">Opening PayPal…</p></div>`);
+  try {
+    const { approveUrl } = await api("/api/vip/checkout", { method: "POST", body: "{}" });
+    window.location.href = approveUrl;
+  } catch (err) {
+    if (err.status === 401) return openAuth("login", "Your session expired. Log in again to continue.");
+    openC("Couldn't start checkout", `<div class="center"><div class="big-ico">!</div><p>${esc(err.message)}</p><button class="btn" onclick="closeC()">Close</button></div>`);
+  }
+}
+
+function openVipItemForm() {
+  openC(
+    "Add to the VIP vault",
+    `<form id="vipForm" novalidate>
+      <label class="field">Type<select name="kind"><option value="Beat">Beat</option><option value="Plugin">Plugin</option></select></label>
+      <label class="field">Name<input name="title" maxlength="100" required placeholder="e.g. Midnight Drill Pack Vol. 1"></label>
+      <label class="field">Google Drive link<input name="downloadUrl" type="url" required placeholder="https://drive.google.com/file/d/…"></label>
+      <p class="form-note">In Google Drive, choose Share and set General access to "Anyone with the link". Members only see this link after they pay.</p>
+      <label class="field">Description<textarea name="description" maxlength="1000" placeholder="BPM, key, formats (VST3 / AU), what's included…"></textarea></label>
+      <p class="form-err" role="alert"></p>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn gold">Add to vault</button></div>
+    </form>`,
+  );
+  $("cBody").querySelector("[data-close]").addEventListener("click", closeC);
+  $("vipForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    setError(form, "");
+    setBusy(form, true, "Adding…");
+    try {
+      await api("/api/vip/items", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+      closeC();
+      notify("Added to the VIP vault.");
+      await loadVip();
+    } catch (err) {
+      if (err.status === 401) return openAuth("login", "Your session expired. Log in again to continue.");
+      setError(form, err.message);
+    } finally {
+      setBusy(form, false);
+    }
+  });
+}
+
+async function handleVipReturn() {
+  const params = new URLSearchParams(location.search);
+  const state = params.get("vip");
+  if (!state) return;
+  const orderId = params.get("token");
+  history.replaceState(null, "", location.pathname + location.hash);
+  openVip();
+  if (state === "cancel") return notify("VIP checkout cancelled. You haven't been charged.");
+  if (state !== "return" || !orderId) return;
+
+  openC("Unlocking VIP", `<div class="center"><div class="spinner"></div><p class="muted">Confirming your payment with PayPal…</p></div>`);
+  try {
+    const r = await api("/api/vip/capture", { method: "POST", body: JSON.stringify({ orderId }) });
+    const done = r.status === "completed";
+    await loadVip();
+    openC(
+      done ? "Welcome to VIP" : "Payment processing",
+      `<div class="center"><div class="big-ico">${done ? "◆" : "⏳"}</div><p>${done ? "You now have lifetime access to every plugin and beat in the vault." : "PayPal is still processing your payment. Your downloads unlock as soon as it clears."}</p><button class="btn gold" onclick="closeC()">${done ? "Start downloading" : "OK"}</button></div>`,
+    );
+  } catch (err) {
+    openC("Payment not completed", `<div class="center"><div class="big-ico">!</div><p>${esc(err.message)}</p><button class="btn" onclick="closeC()">Close</button></div>`);
+  }
+}
+
+// ---------- boot ----------
+
+let pendingInviteToken = null;
+
+Object.assign(window, { openAuth, openAccount, openProfileEditor, openListingForm, openVip, closeC });
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("cmodal").classList.contains("show")) closeC();
+});
+
+onAuthChange((event, user) => {
+  if (event === "logout") {
+    if (currentUser) {
+      currentUser = null;
+      seller = null;
+      renderAccount();
+      renderShop(null);
+      loadVip();
+    }
+  } else if (event === "login" || event === "user_updated") {
+    if (user && (!currentUser || currentUser.id !== user.id)) {
+      currentUser = user;
+      refreshAccount();
+    }
+  }
+});
+
+async function boot() {
+  try {
+    const result = await handleAuthCallback();
+    if (result) {
+      history.replaceState(null, "", location.pathname + location.search);
+      if (result.type === "confirmation") {
+        currentUser = result.user;
+        notify(`Email confirmed. Welcome to Nexus, ${displayName(result.user)}!`);
+      } else if (result.type === "recovery") {
+        currentUser = result.user;
+        openAuth("reset");
+      } else if (result.type === "invite") {
+        pendingInviteToken = result.token;
+        openAuth("invite");
+      } else if (result.type === "email_change") {
+        currentUser = result.user;
+        notify("Your email address was updated.");
+      } else if (result.user) {
+        currentUser = result.user;
+        notify(`Welcome, ${displayName(result.user)}!`);
+      }
+    }
+  } catch (err) {
+    history.replaceState(null, "", location.pathname + location.search);
+    notify(err instanceof AuthError ? "That link has expired or was already used. Please try again." : authMessage(err));
+  }
+
+  if (!currentUser) currentUser = await getUser();
+  renderAccount();
+  await Promise.all([refreshAccount(), loadListings()]);
+  handleCheckoutReturn();
+  handleVipReturn();
+}
+
+boot();

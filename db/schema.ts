@@ -1,0 +1,89 @@
+import { boolean, index, integer, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
+
+// A creator who sells on the marketplace. Keyed by their Netlify Identity user id.
+export const sellers = pgTable("sellers", {
+  userId: text("user_id").primaryKey(),
+  displayName: text("display_name").notNull(),
+  paypalEmail: text("paypal_email").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const listings = pgTable(
+  "listings",
+  {
+    id: serial().primaryKey(),
+    sellerId: text("seller_id")
+      .notNull()
+      .references(() => sellers.userId),
+    title: text().notNull(),
+    description: text().notNull().default(""),
+    category: text().notNull().default("Service"),
+    priceCents: integer("price_cents").notNull(),
+    currency: text().notNull().default("USD"),
+    active: boolean().notNull().default(true),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("listings_seller_idx").on(t.sellerId), index("listings_active_idx").on(t.active)],
+);
+
+export const orders = pgTable(
+  "orders",
+  {
+    id: serial().primaryKey(),
+    listingId: integer("listing_id")
+      .notNull()
+      .references(() => listings.id),
+    sellerId: text("seller_id")
+      .notNull()
+      .references(() => sellers.userId),
+    paypalOrderId: text("paypal_order_id").notNull().unique(),
+    payeeEmail: text("payee_email").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    currency: text().notNull(),
+    // created -> completed | failed
+    status: text().notNull().default("created"),
+    captureId: text("capture_id"),
+    buyerEmail: text("buyer_email"),
+    buyerName: text("buyer_name"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    completedAt: timestamp("completed_at"),
+  },
+  (t) => [index("orders_seller_idx").on(t.sellerId)],
+);
+
+// ---------- VIP vault ----------
+// Plugins and beats the site owner shares with paying VIP members.
+// downloadUrl is only ever returned to VIP members (and the owner).
+export const vipItems = pgTable(
+  "vip_items",
+  {
+    id: serial().primaryKey(),
+    kind: text().notNull().default("Beat"), // "Beat" | "Plugin"
+    title: text().notNull(),
+    description: text().notNull().default(""),
+    downloadUrl: text("download_url").notNull(),
+    active: boolean().notNull().default(true),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("vip_items_active_idx").on(t.active)],
+);
+
+// One-time VIP membership payments. A member is VIP once they have a completed row.
+export const vipPurchases = pgTable(
+  "vip_purchases",
+  {
+    id: serial().primaryKey(),
+    userId: text("user_id").notNull(),
+    userEmail: text("user_email").notNull(),
+    paypalOrderId: text("paypal_order_id").notNull().unique(),
+    amountCents: integer("amount_cents").notNull(),
+    currency: text().notNull(),
+    // created -> completed | pending | failed
+    status: text().notNull().default("created"),
+    captureId: text("capture_id"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    completedAt: timestamp("completed_at"),
+  },
+  (t) => [index("vip_purchases_user_idx").on(t.userId)],
+);
