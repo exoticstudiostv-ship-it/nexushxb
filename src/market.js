@@ -385,7 +385,7 @@ function openListing(id) {
   if (!l) return;
   const own = currentUser && currentUser.id === l.sellerId;
   const action = own
-    ? `<p class="form-note">This is your listing.</p>`
+    ? `<button class="btn" id="editListingDetail">✎ Edit your listing</button>`
     : paypalReady
       ? `<button class="pp-btn" id="buyBtn">Buy with PayPal</button><p class="form-note center" style="margin-top:10px">Payment goes directly to ${esc(l.sellerName)}.</p>`
       : `<button class="pp-btn" disabled>Buy with PayPal</button><p class="form-note center" style="margin-top:10px">Checkout isn't connected yet. Check back soon.</p>`;
@@ -393,6 +393,7 @@ function openListing(id) {
     l.title,
     `${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:100%;max-height:300px;object-fit:contain;border-radius:12px;margin-bottom:14px">` : ""}<div class="detail-meta"><span class="pill">${esc(l.category)}</span><span class="pill">by ${esc(l.sellerName)}</span></div><div class="price-lg">${money(l.priceCents, l.currency)}</div>${l.description ? `<p style="white-space:pre-line;color:#dddbe7">${esc(l.description)}</p>` : ""}<p class="form-err" role="alert"></p>${action}`,
   );
+  $("editListingDetail")?.addEventListener("click", () => openListingForm(l));
   $("buyBtn")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
@@ -408,19 +409,20 @@ function openListing(id) {
   });
 }
 
-function openListingForm() {
+function openListingForm(existing = null) {
   if (!requireAccount("Create a free account to start selling on Nexus.", openListingForm)) return;
   if (!seller) return openSellerSetup(openListingForm);
   openC(
-    "Create a marketplace listing",
+    existing ? "Edit marketplace listing" : "Create a marketplace listing",
     `<form id="listingForm" novalidate>
-      <label class="field">Title<input name="title" maxlength="100" required placeholder="e.g. Custom beat production"></label>
-      <label class="field">Category<select name="category">${CATEGORIES.map((c) => `<option>${esc(c)}</option>`).join("")}</select></label>
-      <label class="field">Price (USD)<input name="price" inputmode="decimal" required placeholder="50"></label>
-      <label class="field">Description<textarea name="description" maxlength="1000" placeholder="What buyers get, turnaround time, how you'll deliver…"></textarea></label>
-      <label class="field">Listing image<input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><p class="form-note">Add a product photo or service graphic (JPG, PNG, WEBP or GIF; max 12 MB).</p>
+      <label class="field">Title<input name="title" maxlength="100" required value="${esc(existing?.title || "")}" placeholder="e.g. Custom beat production"></label>
+      <label class="field">Category<select name="category">${CATEGORIES.map((c) => `<option${c === existing?.category ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
+      <label class="field">Price (USD)<input name="price" inputmode="decimal" required value="${existing ? (existing.priceCents / 100).toFixed(2) : ""}" placeholder="50"></label>
+      <label class="field">Description<textarea name="description" maxlength="1000" placeholder="What buyers get, turnaround time, how you'll deliver…">${esc(existing?.description || "")}</textarea></label>
+      ${existing?.imageUrl ? `<img src="${esc(existing.imageUrl)}" alt="Current listing image" style="width:100px;height:100px;object-fit:cover;border-radius:10px;margin:6px 0">` : ""}
+      <label class="field">Listing image<input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><p class="form-note">Choose a new image only if you want to replace the current one (JPG, PNG, WEBP or GIF; max 12 MB).</p>
       <p class="form-err" role="alert"></p>
-      <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn">Publish listing</button></div>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn">${existing ? "Save changes" : "Publish listing"}</button></div>
     </form>`,
   );
   $("cBody").querySelector("[data-close]").addEventListener("click", closeC);
@@ -430,9 +432,9 @@ function openListingForm() {
     setError(form, "");
     setBusy(form, true, "Publishing…");
     try {
-      await api("/api/listings", { method: "POST", body: new FormData(form) });
+      await api(existing ? `/api/listings/${existing.id}` : "/api/listings", { method: existing ? "PUT" : "POST", body: new FormData(form) });
       closeC();
-      notify("Your listing is live.");
+      notify(existing ? "Your listing was updated." : "Your listing is live.");
       await Promise.all([loadListings(), loadShop()]);
     } catch (err) {
       if (err.status === 401) return openAuth("login", "Your session expired. Log in again to continue.");
@@ -497,7 +499,7 @@ function renderShop(shop) {
   const items = shop.listings.length
     ? shop.listings
         .map(
-          (l) => `<div class="shop-row"><span>${esc(l.title)}<small>${money(l.priceCents, l.currency)}</small></span><button class="btn small ghost" data-remove="${l.id}">Remove</button></div>`,
+          (l) => `<div class="shop-row"><span>${esc(l.title)}<small>${money(l.priceCents, l.currency)}</small></span><span style="display:flex;gap:6px"><button class="btn small ghost" data-edit="${l.id}">Edit</button><button class="btn small ghost" data-remove="${l.id}">Remove</button></span></div>`,
         )
         .join("")
     : `<p class="muted" style="font-size:12px">No active listings.</p>`;
@@ -511,6 +513,12 @@ function renderShop(shop) {
   ].join("");
   panel.innerHTML = `<div class="shop"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><h3>${esc(shop.seller.displayName)} · Your shop</h3><small class="muted">Payouts to ${esc(shop.seller.paypalEmail)}</small></div><button class="btn small ghost" id="shopSettings">Shop settings</button></div><div class="shop-cols"><div><h4>Your listings</h4>${items}</div><div><h4>Sales</h4>${sales || '<p class="muted" style="font-size:12px">No sales yet.</p>'}</div></div></div>`;
   $("shopSettings").addEventListener("click", () => openSellerSetup());
+  panel.querySelectorAll("[data-edit]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const listing = shop.listings.find((item) => item.id === Number(b.dataset.edit));
+      if (listing) openListingForm(listing);
+    }),
+  );
   panel.querySelectorAll("[data-remove]").forEach((b) =>
     b.addEventListener("click", async () => {
       if (!confirm("Remove this listing from the marketplace?")) return;
