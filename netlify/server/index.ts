@@ -264,6 +264,29 @@ async function createListing(req: Request) {
   return publicListing({ listing, seller });
 }
 
+async function updateListing(req: Request, id: number) {
+  const user = await requireUser(req);
+  const [current] = await db.select().from(listings).where(and(eq(listings.id, id), eq(listings.sellerId, user.id), eq(listings.active, true)));
+  if (!current) throw new HttpError(404, "Listing not found.");
+  if (!(req.headers.get("content-type") || "").includes("multipart/form-data")) throw new HttpError(400, "Submit the listing form again.");
+  const form = await req.formData();
+  const body = Object.fromEntries(form.entries());
+  const title = str(body.title, 100);
+  const description = str(body.description, 1000);
+  const category = CATEGORIES.includes(str(body.category, 40)) ? str(body.category, 40) : "Service";
+  const priceCents = parsePriceCents(body.price);
+  if (title.length < 3) throw new HttpError(422, "Give your listing a title.");
+  if (!Number.isInteger(priceCents) || priceCents < 100 || priceCents > 1_000_000) throw new HttpError(422, "Set a price between $1 and $10,000.");
+  const image = form.get("image");
+  const imageData = image instanceof File && image.size ? await saveCoverImage(image, `listings/${user.id}`) : null;
+  const [updated] = await db.update(listings).set({
+    title, description, category, priceCents,
+    ...(imageData ? { imageKey: imageData.key, imageType: imageData.type } : {}),
+  }).where(and(eq(listings.id, id), eq(listings.sellerId, user.id), eq(listings.active, true))).returning();
+  const seller = await getSeller(user.id);
+  return publicListing({ listing: updated, seller });
+}
+
 async function removeListing(req: Request, id: number) {
   const user = await requireUser(req);
   const [updated] = await db
@@ -621,6 +644,8 @@ async function route(req: Request): Promise<unknown> {
   if (listingImageMatch && method === "GET") return listingImage(Number(listingImageMatch[1]));
   if (path === "/api/listings" && method === "GET") return listListings();
   if (path === "/api/listings" && method === "POST") return createListing(req);
+  const listingEditMatch = path.match(/^\\/api\\/listings\\/(\\d+)$/);
+  if (listingEditMatch && method === "PUT") return updateListing(req, Number(listingEditMatch[1]));
   if (path === "/api/shop" && method === "GET") return myShop(req);
   if (path === "/api/checkout" && method === "POST") return startCheckout(req);
   if (path === "/api/checkout/capture" && method === "POST") return completeCheckout(req);
