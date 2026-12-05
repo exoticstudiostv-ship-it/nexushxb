@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" role="img" aria-label="NEXUS emblem">
+<defs>
+ <linearGradient id="chrome" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff"/><stop offset=".22" stop-color="#aeb2bb"/><stop offset=".48" stop-color="#f9fbff"/><stop offset=".72" stop-color="#555b68"/><stop offset="1" stop-color="#e8eaf0"/></linearGradient>
+ <linearGradient id="violet" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f1c5ff"/><stop offset=".25" stop-color="#bd55ff"/><stop offset=".65" stop-color="#6813d8"/><stop offset="1" stop-color="#e7a4ff"/></linearGradient>
+ <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<g fill="none" stroke="url(#chrome)" stroke-width="8" stroke-linecap="square">
+ <path d="M67 250A128 128 0 0 1 250 67" />
+ <path d="M253 73A128 128 0 0 1 73 253" />
+</g>
+<g stroke="#090713" stroke-width="5" stroke-linejoin="miter">
+ <path fill="url(#chrome)" d="M94 72 L94 224 L125 194 L125 132 L220 250 L220 103 L190 132 L190 188 Z"/>
+ <path fill="#101018" d="M125 132 L125 194 L156 164 L220 250 L220 219 L156 141 Z"/>
+</g>
+<g filter="url(#glow)" stroke="#16052d" stroke-width="5" stroke-linejoin="miter">
+ <path fill="url(#violet)" d="M180 119 L306 7 L218 145 L190 173 L178 150 L194 135 Z"/>
+ <path fill="url(#violet)" d="M141 180 L14 310 L112 157 L137 137 L160 157 L145 174 Z"/>
+</g>
+</svg>
