@@ -372,7 +372,7 @@ async function loadListings() {
   } else {
     list.innerHTML = listingsCache
       .map(
-        (l) => `<div class="market-item"><div class="market-thumb">${CATEGORY_ICONS[l.category] || "✧"}</div><div class="meta"><strong>${esc(l.title)}</strong><p>${esc(l.category)} · ${esc(l.sellerName)}</p><b>${money(l.priceCents, l.currency)}</b></div><button class="btn small" data-view="${l.id}">View</button></div>`,
+        (l) => `<div class="market-item"><div class="market-thumb">${CATEGORY_ICONS[l.category] || "✧"}</div><div class="meta"><strong>${esc(l.title)}</strong><p>${esc(l.category)} · ${esc(l.sellerName)}</p><b>${money(l.priceCents, l.currency)}</b></div><button class="btn small ghost" onclick="shareNexusItem('listing',${l.id})">↗ Share</button><button class="btn small" data-view="${l.id}">View</button></div>`,
       )
       .join("");
   }
@@ -627,7 +627,7 @@ function renderVip() {
             : unlocked
               ? `<button class="btn small gold" data-vip-dl="${i.id}">⬇ Download</button>`
               : `<span class="vip-lock">🔒 VIP</span>`;
-          return `<div class="vip-item"><div class="vip-thumb${i.kind === "Plugin" ? " plugin" : ""}">${VIP_ICONS[i.kind] || "◆"}</div><div class="meta"><strong>${esc(i.title)}</strong><p>${esc(i.kind)}${i.description ? " · " + esc(i.description) : ""}</p></div>${action}</div>`;
+          return `<div class="vip-item" data-vip-item="${i.id}"><div class="vip-thumb${i.kind === "Plugin" ? " plugin" : ""}">${VIP_ICONS[i.kind] || "◆"}</div><div class="meta"><strong>${esc(i.title)}</strong><p>${esc(i.kind)}${i.description ? " · " + esc(i.description) : ""}</p></div>${action}<button class="btn small ghost" onclick="shareNexusItem('vault',${i.id})">↗ Share</button></div>`;
         })
         .join("")
     : `<p class="muted" style="font-size:13px;margin:10px 0">${vip.isOwner ? "Your vault is empty. Add your first plugin or beat." : vip.items.length ? "Nothing here in this category yet." : "The first drops are on the way. Check back soon."}</p>`;
@@ -776,7 +776,7 @@ function postMarkup(p) {
   else if (p.mediaUrl && p.mediaType?.startsWith("video/")) media = `<video controls playsinline preload="metadata" src="${esc(p.mediaUrl)}" style="width:100%;max-height:520px;border-radius:12px;margin:8px 0;background:#090910"></video>`;
   else if (p.mediaUrl && p.mediaType?.startsWith("audio/")) media = `<audio controls preload="metadata" src="${esc(p.mediaUrl)}" style="width:100%;margin:12px 0"></audio>`;
   const when = p.createdAt ? new Date(p.createdAt).toLocaleString() : "Just now";
-  return `<article class="post" data-post-id="${p.id}"><div class="post-head"><div class="avatar">${esc(initialsText)}</div><div class="meta"><strong>${esc(p.authorName)} <span class="tag">${esc(p.authorRole || "Creator")}</span></strong><small>${esc(when)}</small></div></div>${p.caption ? `<p style="white-space:pre-wrap">${esc(p.caption)}</p>` : ""}${media}</article>`;
+  return `<article class="post" data-post-id="${p.id}"><div class="post-head"><div class="avatar">${esc(initialsText)}</div><div class="meta"><strong>${esc(p.authorName)} <span class="tag">${esc(p.authorRole || "Creator")}</span></strong><small>${esc(when)}</small></div><button class="btn small ghost" onclick="shareNexusItem('post',${p.id})">↗ Share</button></div>${p.caption ? `<p style="white-space:pre-wrap">${esc(p.caption)}</p>` : ""}${media}</article>`;
 }
 async function loadPosts() {
   const feed = $("feedPosts");
