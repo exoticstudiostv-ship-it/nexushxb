@@ -52,6 +52,20 @@ export const orders = pgTable(
   (t) => [index("orders_seller_idx").on(t.sellerId)],
 );
 
+ 
+// Persistent community posts; media bytes live in Netlify Blobs.
+export const posts = pgTable("posts", {
+  id: serial().primaryKey(),
+  authorId: text("author_id").notNull(),
+  authorName: text("author_name").notNull(),
+  authorRole: text("author_role").notNull().default("Creator"),
+  caption: text().notNull().default(""),
+  mediaKey: text("media_key"),
+  mediaType: text("media_type"),
+  mediaName: text("media_name"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [index("posts_author_idx").on(t.authorId), index("posts_created_idx").on(t.createdAt)]);
+
 // ---------- VIP vault ----------
 // Plugins and beats the site owner shares with paying VIP members.
 // downloadUrl is only ever returned to VIP members (and the owner).
