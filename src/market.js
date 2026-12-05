@@ -372,7 +372,7 @@ async function loadListings() {
   } else {
     list.innerHTML = listingsCache
       .map(
-        (l) => `<div class="market-item"><div class="market-thumb">${CATEGORY_ICONS[l.category] || "✧"}</div><div class="meta"><strong>${esc(l.title)}</strong><p>${esc(l.category)} · ${esc(l.sellerName)}</p><b>${money(l.priceCents, l.currency)}</b></div><button class="btn small ghost" onclick="shareNexusItem('listing',${l.id})">↗ Share</button><button class="btn small" data-view="${l.id}">View</button></div>`,
+        (l) => `<div class="market-item">${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px">` : `<div class="market-thumb">${CATEGORY_ICONS[l.category] || "✧"}</div>`}<div class="meta"><strong>${esc(l.title)}</strong><p>${esc(l.category)} · ${esc(l.sellerName)}</p><b>${money(l.priceCents, l.currency)}</b></div><button class="btn small ghost" onclick="shareNexusItem('listing',${l.id})">↗ Share</button><button class="btn small" data-view="${l.id}">View</button></div>`,
       )
       .join("");
   }
@@ -391,7 +391,7 @@ function openListing(id) {
       : `<button class="pp-btn" disabled>Buy with PayPal</button><p class="form-note center" style="margin-top:10px">Checkout isn't connected yet. Check back soon.</p>`;
   openC(
     l.title,
-    `<div class="detail-meta"><span class="pill">${esc(l.category)}</span><span class="pill">by ${esc(l.sellerName)}</span></div><div class="price-lg">${money(l.priceCents, l.currency)}</div>${l.description ? `<p style="white-space:pre-line;color:#dddbe7">${esc(l.description)}</p>` : ""}<p class="form-err" role="alert"></p>${action}`,
+    `${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:100%;max-height:300px;object-fit:contain;border-radius:12px;margin-bottom:14px">` : ""}<div class="detail-meta"><span class="pill">${esc(l.category)}</span><span class="pill">by ${esc(l.sellerName)}</span></div><div class="price-lg">${money(l.priceCents, l.currency)}</div>${l.description ? `<p style="white-space:pre-line;color:#dddbe7">${esc(l.description)}</p>` : ""}<p class="form-err" role="alert"></p>${action}`,
   );
   $("buyBtn")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
@@ -627,7 +627,7 @@ function renderVip() {
             : unlocked
               ? `<button class="btn small gold" data-vip-dl="${i.id}">⬇ Download</button>`
               : `<span class="vip-lock">🔒 VIP</span>`;
-          return `<div class="vip-item" data-vip-item="${i.id}"><div class="vip-thumb${i.kind === "Plugin" ? " plugin" : ""}">${VIP_ICONS[i.kind] || "◆"}</div><div class="meta"><strong>${esc(i.title)}</strong><p>${esc(i.kind)}${i.description ? " · " + esc(i.description) : ""}</p></div>${action}<button class="btn small ghost" onclick="shareNexusItem('vault',${i.id})">↗ Share</button></div>`;
+          return `<div class="vip-item" data-vip-item="${i.id}">${i.imageUrl ? `<img src="${esc(i.imageUrl)}" alt="${esc(i.title)} cover" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px">` : `<div class="vip-thumb${i.kind === "Plugin" ? " plugin" : ""}">${VIP_ICONS[i.kind] || "◆"}</div>`}<div class="meta"><strong>${esc(i.title)}</strong><p>${esc(i.kind)}${i.description ? " · " + esc(i.description) : ""}</p></div>${action}<button class="btn small ghost" onclick="shareNexusItem('vault',${i.id})">↗ Share</button></div>`;
         })
         .join("")
     : `<p class="muted" style="font-size:13px;margin:10px 0">${vip.isOwner ? "Your vault is empty. Add your first plugin or beat." : vip.items.length ? "Nothing here in this category yet." : "The first drops are on the way. Check back soon."}</p>`;
