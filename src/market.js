@@ -429,7 +429,7 @@ function openListingForm() {
     setError(form, "");
     setBusy(form, true, "Publishing…");
     try {
-      await api("/api/listings", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+      await api("/api/listings", { method: "POST", body: new FormData(form) });
       closeC();
       notify("Your listing is live.");
       await Promise.all([loadListings(), loadShop()]);
@@ -722,7 +722,7 @@ function openVipItemForm() {
     setError(form, "");
     setBusy(form, true, "Adding…");
     try {
-      await api("/api/vip/items", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+      await api("/api/vip/items", { method: "POST", body: new FormData(form) });
       closeC();
       notify("Added to the VIP vault.");
       await loadVip();
