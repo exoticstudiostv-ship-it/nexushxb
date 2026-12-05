@@ -644,7 +644,7 @@ async function route(req: Request): Promise<unknown> {
   if (listingImageMatch && method === "GET") return listingImage(Number(listingImageMatch[1]));
   if (path === "/api/listings" && method === "GET") return listListings();
   if (path === "/api/listings" && method === "POST") return createListing(req);
-  const listingEditMatch = path.match(/^\\/api\\/listings\\/(\\d+)$/);
+  const listingEditMatch = path.match(/^\/api\/listings\/(\d+)$/);
   if (listingEditMatch && method === "PUT") return updateListing(req, Number(listingEditMatch[1]));
   if (path === "/api/shop" && method === "GET") return myShop(req);
   if (path === "/api/checkout" && method === "POST") return startCheckout(req);
