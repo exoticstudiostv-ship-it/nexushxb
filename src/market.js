@@ -69,7 +69,7 @@ async function api(path, opts = {}) {
   const res = await fetch(path, {
     credentials: "same-origin",
     ...opts,
-    headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) },
+    headers: { ...(opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) },
   });
   let data = null;
   try {
@@ -332,6 +332,15 @@ function renderAccount() {
   const bio = u.userMetadata?.bio;
   profile.innerHTML = `<div class="post-head"><div class="avatar" style="width:62px;height:62px;font-size:22px">${esc(initials(u))}</div><div class="meta"><strong style="font-size:18px">${esc(displayName(u))}</strong><small>${esc(u.email)} · ${esc(creativeRole(u))}</small></div><button class="btn small ghost" id="profileEdit">Edit profile</button></div><p class="${bio ? "" : "muted"}" style="white-space:pre-line">${esc(bio || "Tell the community what you create, what you're looking for and where people can find your work.")}</p><span class="pill">${esc(creativeRole(u))}</span>${seller ? '<span class="pill">Marketplace seller</span>' : ""}${vip?.isOwner ? '<span class="pill" style="border-color:#f3c96966;color:#fbe7b5">◆ VIP vault owner</span>' : vip?.isVip ? '<span class="pill" style="border-color:#f3c96966;color:#fbe7b5">◆ VIP member</span>' : ""}<span class="pill">Member since ${esc(new Date(u.createdAt || Date.now()).toLocaleDateString("en-US", { month: "short", year: "numeric" }))}</span>`;
   $("profileEdit").addEventListener("click", openProfileEditor);
+  let postsPanel = $("profilePosts");
+  if (!postsPanel) {
+    postsPanel = document.createElement("div");
+    postsPanel.id = "profilePosts";
+    postsPanel.className = "panel";
+    postsPanel.style.cssText = "padding:18px;margin-top:14px";
+    profile.parentElement.insertBefore(postsPanel, profile.nextSibling);
+  }
+  loadMyPosts();
 }
 
 // ---------- marketplace ----------
@@ -750,6 +759,66 @@ async function handleVipReturn() {
   }
 }
 
+
+// ---------- persistent community posts ----------
+function postMarkup(p) {
+  const initialsText = String(p.authorName || "Creator").split(/\s+/).map(x => x[0]).join("").slice(0,2).toUpperCase();
+  let media = "";
+  if (p.mediaUrl && p.mediaType?.startsWith("image/")) media = `<img src="${esc(p.mediaUrl)}" alt="" style="width:100%;max-height:520px;object-fit:contain;border-radius:12px;margin:8px 0;background:#090910">`;
+  else if (p.mediaUrl && p.mediaType?.startsWith("video/")) media = `<video controls playsinline preload="metadata" src="${esc(p.mediaUrl)}" style="width:100%;max-height:520px;border-radius:12px;margin:8px 0;background:#090910"></video>`;
+  else if (p.mediaUrl && p.mediaType?.startsWith("audio/")) media = `<audio controls preload="metadata" src="${esc(p.mediaUrl)}" style="width:100%;margin:12px 0"></audio>`;
+  const when = p.createdAt ? new Date(p.createdAt).toLocaleString() : "Just now";
+  return `<article class="post"><div class="post-head"><div class="avatar">${esc(initialsText)}</div><div class="meta"><strong>${esc(p.authorName)} <span class="tag">${esc(p.authorRole || "Creator")}</span></strong><small>${esc(when)}</small></div></div>${p.caption ? `<p style="white-space:pre-wrap">${esc(p.caption)}</p>` : ""}${media}</article>`;
+}
+async function loadPosts() {
+  const feed = $("feedPosts");
+  if (!feed) return;
+  try {
+    const posts = await api("/api/posts");
+    feed.innerHTML = posts.length ? posts.map(postMarkup).join("") : '<div class="panel" style="padding:20px;text-align:center"><p class="muted">No community posts yet. Be the first to share something.</p></div>';
+  } catch (err) { console.warn("Community feed unavailable", err); }
+  await loadMyPosts();
+}
+async function loadMyPosts() {
+  const target = $("profilePosts");
+  if (!target) return;
+  if (!currentUser) { target.innerHTML = ""; return; }
+  try {
+    const posts = await api("/api/posts?mine=1");
+    target.innerHTML = `<div class="section-head"><h2>Your posts</h2><button class="btn small" onclick="openPostComposer()">＋ New post</button></div>${posts.length ? posts.map(postMarkup).join("") : '<p class="muted">Your posts will appear here and in the community feed.</p>'}`;
+  } catch (err) { target.innerHTML = '<p class="muted">Your posts could not be loaded.</p>'; }
+}
+function openPostComposer() {
+  if (!currentUser) return openAuth("login", "Log in to share with the Nexus community.");
+  openC("Create a community post", `<form id="postForm" novalidate>
+    <label class="field">What's on your mind?<textarea name="caption" maxlength="2000" placeholder="Share a release, idea, collaboration request or update…"></textarea></label>
+    <label class="field">Add media (photo, video or audio)<input name="media" type="file" accept="image/*,video/*,audio/*"></label>
+    <p class="form-note">Photos, videos and audio are supported. Maximum file size: 100 MB.</p>
+    <p class="form-err" role="alert"></p>
+    <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn">Publish post</button></div>
+  </form>`);
+  const form = $("postForm");
+  form.querySelector("[data-close]").addEventListener("click", closeC);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const file = form.elements.media.files[0];
+    if (file && file.size > 100 * 1024 * 1024) return setError(form, "That file is over the 100 MB limit.");
+    setError(form, "");
+    setBusy(form, true, "Publishing…");
+    try {
+      const body = new FormData(form);
+      await api("/api/posts", { method: "POST", body });
+      closeC();
+      notify("Your post is live in the community feed.");
+      await loadPosts();
+    } catch (err) {
+      if (err.status === 401) return openAuth("login", "Your session expired. Log in again to publish.");
+      setError(form, err.message);
+    } finally { setBusy(form, false); }
+  });
+}
+Object.assign(window, { openPostComposer });
+
 // ---------- boot ----------
 
 let pendingInviteToken = null;
@@ -806,7 +875,7 @@ async function boot() {
 
   if (!currentUser) currentUser = await getUser();
   renderAccount();
-  await Promise.all([refreshAccount(), loadListings()]);
+  await Promise.all([refreshAccount(), loadListings(), loadPosts()]);
   handleCheckoutReturn();
   handleVipReturn();
 }
