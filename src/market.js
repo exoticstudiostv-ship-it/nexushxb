@@ -418,6 +418,7 @@ function openListingForm() {
       <label class="field">Category<select name="category">${CATEGORIES.map((c) => `<option>${esc(c)}</option>`).join("")}</select></label>
       <label class="field">Price (USD)<input name="price" inputmode="decimal" required placeholder="50"></label>
       <label class="field">Description<textarea name="description" maxlength="1000" placeholder="What buyers get, turnaround time, how you'll deliver…"></textarea></label>
+      <label class="field">Listing image<input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><p class="form-note">Add a product photo or service graphic (JPG, PNG, WEBP or GIF; max 12 MB).</p>
       <p class="form-err" role="alert"></p>
       <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn">Publish listing</button></div>
     </form>`,
@@ -711,6 +712,7 @@ function openVipItemForm() {
       <label class="field">Google Drive link<input name="downloadUrl" type="url" required placeholder="https://drive.google.com/file/d/…"></label>
       <p class="form-note">In Google Drive, choose Share and set General access to "Anyone with the link". Members only see this link after they pay.</p>
       <label class="field">Description<textarea name="description" maxlength="1000" placeholder="BPM, key, formats (VST3 / AU), what's included…"></textarea></label>
+      <label class="field">Cover artwork<input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><p class="form-note">Add beat cover or plugin artwork (JPG, PNG, WEBP or GIF; max 12 MB).</p>
       <p class="form-err" role="alert"></p>
       <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn gold">Add to vault</button></div>
     </form>`,
