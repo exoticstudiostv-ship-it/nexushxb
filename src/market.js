@@ -66,10 +66,15 @@ function setBusy(form, busy, label) {
 }
 
 async function api(path, opts = {}) {
+  const token = currentUser?.token?.access_token;
   const res = await fetch(path, {
     credentials: "same-origin",
     ...opts,
-    headers: { ...(opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) },
+    headers: {
+      ...(opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(opts.headers || {}),
+    },
   });
   let data = null;
   try {
