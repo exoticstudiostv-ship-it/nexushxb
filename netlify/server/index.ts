@@ -1,8 +1,8 @@
 import type { Config, Context } from "@netlify/server";
 import { getStore } from "@netlify/blobs";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { listings, orders, posts, sellers, vipItems, vipPurchases } from "../../db/schema.js";
+import { creatorProfiles, directMessages, listings, orders, posts, sellers, vipItems, vipPurchases } from "../../db/schema.js";
 import { PayPalError, captureOrder, createOrder, isPayPalConfigured, type PayPalOrder } from "../../lib/paypal.js";
 
 export const config: Config = { path: "/api/*" };
@@ -18,7 +18,7 @@ class HttpError extends Error {
   }
 }
 
-type AuthUser = { id: string; email: string; name?: string; roles: string[] };
+type AuthUser = { id: string; email: string; name?: string; creativeRole?: string; bio?: string; roles: string[] };
 
 // Short-lived cache so each request doesn't round-trip to Identity.
 const tokenCache = new Map<string, { user: AuthUser; until: number }>();
@@ -47,13 +47,15 @@ async function getAuthUser(req: Request): Promise<AuthUser | null> {
     const data = (await res.json()) as {
       id: string;
       email: string;
-      user_metadata?: { full_name?: string };
+      user_metadata?: { full_name?: string; creative_role?: string; bio?: string };
       app_metadata?: { roles?: string[] };
     };
     const user = {
       id: data.id,
       email: data.email,
       name: data.user_metadata?.full_name,
+      creativeRole: data.user_metadata?.creative_role || "Creator",
+      bio: data.user_metadata?.bio || "",
       roles: Array.isArray(data.app_metadata?.roles) ? data.app_metadata.roles : [],
     };
     if (tokenCache.size > 500) tokenCache.clear();
@@ -203,12 +205,64 @@ async function postMediaResponse(id: number) {
   }});
 }
 
+
+async function saveCreatorProfile(user: AuthUser) {
+  const displayName = str(user.name, 60) || user.email.split("@")[0];
+  const [profile] = await db.insert(creatorProfiles).values({
+    userId: user.id, displayName, creativeRole: str(user.creativeRole, 60) || "Creator", bio: str(user.bio, 500),
+  }).onConflictDoUpdate({ target: creatorProfiles.userId, set: {
+    displayName, creativeRole: str(user.creativeRole, 60) || "Creator", bio: str(user.bio, 500), updatedAt: new Date(),
+  }}).returning();
+  return profile;
+}
+
+async function searchCreators(req: Request) {
+  const user = await requireUser(req);
+  const q = (new URL(req.url).searchParams.get("q") || "").trim().toLowerCase();
+  const rows = await db.select().from(creatorProfiles).orderBy(creatorProfiles.displayName).limit(300);
+  return rows.filter(p => p.userId !== user.id && (!q || p.displayName.toLowerCase().includes(q) || p.creativeRole.toLowerCase().includes(q) || p.bio.toLowerCase().includes(q)))
+    .slice(0, 60).map(p => ({ userId:p.userId, displayName:p.displayName, creativeRole:p.creativeRole, bio:p.bio }));
+}
+
+async function creatorProfile(req: Request, id: string) {
+  const user = await requireUser(req);
+  const [profile] = await db.select().from(creatorProfiles).where(eq(creatorProfiles.userId,id)).limit(1);
+  if (!profile) throw new HttpError(404, "Creator profile not found.");
+  const rows = await db.select({ listing:listings, seller:{displayName:sellers.displayName} }).from(listings)
+    .innerJoin(sellers,eq(listings.sellerId,sellers.userId))
+    .where(and(eq(listings.sellerId,id),eq(listings.active,true))).orderBy(desc(listings.createdAt)).limit(50);
+  return { profile:{ userId:profile.userId, displayName:profile.displayName, creativeRole:profile.creativeRole, bio:profile.bio }, listings:rows.map(publicListing) };
+}
+
+async function listDirectMessages(req: Request) {
+  const user = await requireUser(req);
+  const other = new URL(req.url).searchParams.get("with");
+  const where = other
+    ? and(or(and(eq(directMessages.senderId,user.id),eq(directMessages.recipientId,other)),and(eq(directMessages.senderId,other),eq(directMessages.recipientId,user.id))))
+    : or(eq(directMessages.senderId,user.id),eq(directMessages.recipientId,user.id));
+  return db.select().from(directMessages).where(where!).orderBy(desc(directMessages.createdAt)).limit(300);
+}
+
+async function sendDirectMessage(req: Request) {
+  const user = await requireUser(req);
+  const body = await readJson(req);
+  const recipientId = str(body.recipientId, 200);
+  const message = str(body.body, 2000);
+  if (!recipientId || recipientId === user.id) throw new HttpError(422, "Choose another creator to message.");
+  if (message.length < 1) throw new HttpError(422, "Write a message first.");
+  const [recipient] = await db.select({ userId:creatorProfiles.userId }).from(creatorProfiles).where(eq(creatorProfiles.userId,recipientId)).limit(1);
+  if (!recipient) throw new HttpError(404, "Creator not found.");
+  const [saved] = await db.insert(directMessages).values({ senderId:user.id, recipientId, body:message }).returning();
+  return saved;
+}
+
 // ---------- route handlers ----------
 
 async function me(req: Request) {
   const user = await getAuthUser(req);
   if (!user) return { user: null, seller: null, paypalReady: isPayPalConfigured() };
   const seller = await getSeller(user.id);
+  await saveCreatorProfile(user);
   return { user, seller, paypalReady: isPayPalConfigured() };
 }
 
@@ -639,6 +693,11 @@ async function route(req: Request): Promise<unknown> {
   if (postMediaMatch && method === "GET") return postMediaResponse(Number(postMediaMatch[1]));
 
   if (path === "/api/me" && method === "GET") return me(req);
+  if (path === "/api/creators" && method === "GET") return searchCreators(req);
+  const creatorMatch = path.match(/^\/api\/creators\/([^/]+)$/);
+  if (creatorMatch && method === "GET") return creatorProfile(req, decodeURIComponent(creatorMatch[1]));
+  if (path === "/api/messages" && method === "GET") return listDirectMessages(req);
+  if (path === "/api/messages" && method === "POST") return sendDirectMessage(req);
   if (path === "/api/seller" && method === "PUT") return saveSeller(req);
   const listingImageMatch = path.match(/^\/api\/listings\/(\d+)\/image$/);
   if (listingImageMatch && method === "GET") return listingImage(Number(listingImageMatch[1]));
