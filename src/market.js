@@ -343,6 +343,16 @@ function renderAccount() {
   loadMyPosts();
 }
 
+
+async function searchCreators(term='') {
+ const grid=$('creatorGrid'); if(!grid)return; grid.innerHTML='<p class="muted">Searching creators…</p>';
+ try { const people=await api('/api/creators?q='+encodeURIComponent(term)); grid.innerHTML=people.length?people.map(p=>'<article class="creator-card"><div class="post-head"><div class="avatar">'+esc(p.displayName.slice(0,2).toUpperCase())+'</div><div class="meta"><strong>'+esc(p.displayName)+'</strong><small>'+esc(p.creativeRole)+'</small></div></div><p>'+esc(p.bio||'NEXUS creator')+'</p><button class="btn small" data-profile="'+esc(p.userId)+'">View profile</button> <button class="btn small ghost" data-message="'+esc(p.userId)+'">Message</button></article>').join(''):'<p class="muted">No creators found yet. New members will appear here after they join.</p>'; grid.querySelectorAll('[data-profile]').forEach(b=>b.addEventListener('click',()=>openCreatorProfile(b.dataset.profile))); grid.querySelectorAll('[data-message]').forEach(b=>b.addEventListener('click',()=>openConversation(b.dataset.message))); } catch(e){grid.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}
+}
+function searchAll(){const term=$('search')?.value?.trim()||'';window.go?.('discover');searchCreators(term);}
+async function openCreatorProfile(id){try{const d=await api('/api/creators/'+encodeURIComponent(id)),p=d.profile;const items=d.listings.length?d.listings.map(l=>'<div class="market-item"><div class="meta"><strong>'+esc(l.title)+'</strong><p>'+esc(l.category)+'</p><b>'+money(l.priceCents,l.currency)+'</b></div></div>').join(''):'<p class="muted">No marketplace listings yet.</p>';openC(p.displayName,'<div class="post-head"><div class="avatar">'+esc(p.displayName.slice(0,2).toUpperCase())+'</div><div class="meta"><strong>'+esc(p.displayName)+'</strong><small>'+esc(p.creativeRole)+'</small></div></div><p>'+esc(p.bio||'No bio added yet.')+'</p><h3>Marketplace</h3>'+items+'<div class="modal-actions"><button class="btn ghost" data-close>Close</button><button class="btn" id="profileMessage">Message</button></div>');$('cBody').querySelector('[data-close]').addEventListener('click',closeC);$('profileMessage').addEventListener('click',()=>openConversation(id));}catch(e){notify(e.message);}}
+async function openConversation(id){if(!currentUser)return openAuth('login','Log in to message creators.');try{const p=await api('/api/creators/'+encodeURIComponent(id));const msgs=(await api('/api/messages?with='+encodeURIComponent(id))).slice().reverse();const rows=msgs.map(m=>'<p style="text-align:'+(m.senderId===currentUser.id?'right':'left')+'"><span style="display:inline-block;padding:9px 12px;border-radius:12px;background:'+(m.senderId===currentUser.id?'#49356d':'#252536')+'">'+esc(m.body)+'</span></p>').join('');openC('Chat with '+p.profile.displayName,'<div style="max-height:300px;overflow:auto">'+(rows||'<p class="muted">Say hello and start the conversation.</p>')+'</div><form id="messageForm"><label class="field">Message<textarea name="body" required maxlength="2000" placeholder="Write a message…"></textarea></label><p class="form-err"></p><div class="modal-actions"><button type="button" class="btn ghost" data-close>Close</button><button class="btn" type="submit">Send</button></div></form>');$('cBody').querySelector('[data-close]').addEventListener('click',closeC);$('messageForm').addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,body=String(new FormData(form).get('body')||'').trim();if(!body)return;setBusy(form,true,'Sending…');try{await api('/api/messages',{method:'POST',body:JSON.stringify({recipientId:id,body})});await openConversation(id);}catch(err){setError(form,err.message);}finally{setBusy(form,false);}});}catch(e){notify(e.message);}}
+async function loadMessages(){const panel=$('messagesPanel');if(!panel)return;if(!currentUser){panel.innerHTML='<p class="muted">Log in to see your messages.</p>';return;}try{const msgs=await api('/api/messages'),ids=[...new Set(msgs.map(m=>m.senderId===currentUser.id?m.recipientId:m.senderId))];if(!ids.length){panel.innerHTML='<p class="muted">No messages yet. Find a creator and start a conversation.</p><button class="btn" onclick="go(\'discover\')">Discover creators</button>';return;}const cards=await Promise.all(ids.map(async id=>{try{const p=await api('/api/creators/'+encodeURIComponent(id));return '<div class="market-item"><div class="avatar">'+esc(p.profile.displayName.slice(0,2).toUpperCase())+'</div><div class="meta"><strong>'+esc(p.profile.displayName)+'</strong></div><button class="btn small" data-chat="'+esc(id)+'">Open chat</button></div>';}catch{return '';}}));panel.innerHTML=cards.join('');panel.querySelectorAll('[data-chat]').forEach(b=>b.addEventListener('click',()=>openConversation(b.dataset.chat)));}catch(e){panel.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}}
+
 // ---------- marketplace ----------
 
 async function refreshAccount() {
@@ -854,7 +864,7 @@ function openPostComposer() {
     } finally { setBusy(form, false); }
   });
 }
-Object.assign(window, { openPostComposer, shareNexusItem });
+Object.assign(window, { openPostComposer, shareNexusItem, searchAll, searchCreators, openCreatorProfile, openConversation, loadMessages });
 
 // ---------- boot ----------
 
@@ -913,6 +923,8 @@ async function boot() {
   if (!currentUser) currentUser = await getUser();
   renderAccount();
   await Promise.all([refreshAccount(), loadListings(), loadPosts()]);
+  searchCreators();
+  loadMessages();
   handleCheckoutReturn();
   handleVipReturn();
   openSharedNexusItem();
