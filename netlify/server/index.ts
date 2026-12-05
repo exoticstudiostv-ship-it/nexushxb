@@ -211,7 +211,7 @@ async function saveCreatorProfile(user: AuthUser) {
   const [profile] = await db.insert(creatorProfiles).values({
     userId: user.id, displayName, creativeRole: str(user.creativeRole, 60) || "Creator", bio: str(user.bio, 500),
   }).onConflictDoUpdate({ target: creatorProfiles.userId, set: {
-    displayName, creativeRole: str(user.creativeRole, 60) || "Creator", bio: str(user.bio, 500), updatedAt: new Date(),
+    displayName, creativeRole: str(user.creativeRole, 60) || "Creator", bio: str(user.bio, 500),
   }}).returning();
   return profile;
 }
@@ -225,16 +225,18 @@ async function updateCreatorProfile(req: Request) {
   const [profile] = await db.insert(creatorProfiles).values({
     userId: user.id, displayName, creativeRole, bio,
   }).onConflictDoUpdate({ target: creatorProfiles.userId, set: {
-    displayName, creativeRole, bio, updatedAt: new Date(),
+    displayName, creativeRole, bio,
   }}).returning();
   return { userId: profile.userId, displayName: profile.displayName, creativeRole: profile.creativeRole, bio: profile.bio };
 }
 
 async function searchCreators(req: Request) {
-  const user = await requireUser(req);
+  const user = await getAuthUser(req);
   const q = (new URL(req.url).searchParams.get("q") || "").trim().toLowerCase();
-  const rows = await db.select().from(creatorProfiles).orderBy(creatorProfiles.displayName).limit(300);
-  return rows.filter(p => p.userId !== user.id && (!q || p.displayName.toLowerCase().includes(q) || p.creativeRole.toLowerCase().includes(q) || p.bio.toLowerCase().includes(q)))
+  // Directory results are newest-first. Do not cap the source rows before filtering:
+  // doing so made older creators impossible to find once the directory grew.
+  const rows = await db.select().from(creatorProfiles).orderBy(desc(creatorProfiles.updatedAt));
+  return rows.filter(p => (!user || p.userId !== user.id) && (!q || p.displayName.toLowerCase().includes(q) || p.creativeRole.toLowerCase().includes(q) || p.bio.toLowerCase().includes(q)))
     .slice(0, 60).map(p => ({ userId:p.userId, displayName:p.displayName, creativeRole:p.creativeRole, bio:p.bio }));
 }
 
