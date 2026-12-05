@@ -96,6 +96,7 @@ function publicListing(row: { listing: typeof listings.$inferSelect; seller: { d
     id: l.id,
     title: l.title,
     description: l.description,
+    imageUrl: l.imageKey ? `/api/listings/${l.id}/image` : null,
     category: l.category,
     priceCents: l.priceCents,
     currency: l.currency,
@@ -117,6 +118,7 @@ function centsFromValue(value: string | undefined) {
 
 const postMedia = getStore("nexus-community-media");
 const MAX_POST_UPLOAD = 100 * 1024 * 1024;
+const MAX_COVER_IMAGE = 12 * 1024 * 1024;
 
 function publicPost(p: typeof posts.$inferSelect) {
   return { id: p.id, authorId: p.authorId, authorName: p.authorName, authorRole: p.authorRole,
@@ -132,6 +134,30 @@ async function listPosts(req: Request) {
     ? await db.select().from(posts).where(eq(posts.authorId, user!.id)).orderBy(desc(posts.createdAt)).limit(100)
     : await db.select().from(posts).orderBy(desc(posts.createdAt)).limit(100);
   return rows.map(publicPost);
+}
+
+
+async function saveCoverImage(file: File, prefix: string) {
+  if (file.size > MAX_COVER_IMAGE) throw new HttpError(413, "Cover images must be 12 MB or smaller.");
+  if (!["image/jpeg","image/png","image/webp","image/gif"].includes(file.type)) throw new HttpError(415, "Use a JPG, PNG, WEBP, or GIF image.");
+  const key = `${prefix}/${crypto.randomUUID()}`;
+  await postMedia.set(key, file, { metadata: { contentType: file.type } });
+  return { key, type: file.type };
+}
+
+async function coverImageResponse(key: string | null, type: string | null) {
+  if (!key || !type) throw new HttpError(404, "Image not found.");
+  const blob = await postMedia.get(key, { type: "blob" });
+  if (!blob) throw new HttpError(404, "Image not found.");
+  return new Response(blob, { headers: { "Content-Type": type, "Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff" } });
+}
+async function listingImage(id: number) {
+  const [item] = await db.select().from(listings).where(eq(listings.id, id));
+  return coverImageResponse(item?.imageKey ?? null, item?.imageType ?? null);
+}
+async function vaultImage(id: number) {
+  const [item] = await db.select().from(vipItems).where(eq(vipItems.id, id));
+  return coverImageResponse(item?.imageKey ?? null, item?.imageType ?? null);
 }
 
 async function createPost(req: Request) {
@@ -218,7 +244,9 @@ async function createListing(req: Request) {
   const seller = await getSeller(user.id);
   if (!seller) throw new HttpError(409, "Set up your PayPal payout email before listing.");
 
-  const body = await readJson(req);
+  const isMultipart = (req.headers.get("content-type") || "").includes("multipart/form-data");
+  const form = isMultipart ? await req.formData() : null;
+  const body = form ? Object.fromEntries(form.entries()) : await readJson(req);
   const title = str(body.title, 100);
   const description = str(body.description, 1000);
   const category = CATEGORIES.includes(str(body.category, 40)) ? str(body.category, 40) : "Service";
@@ -227,9 +255,11 @@ async function createListing(req: Request) {
   if (!Number.isInteger(priceCents) || priceCents < 100 || priceCents > 1_000_000) {
     throw new HttpError(422, "Set a price between $1 and $10,000.");
   }
+  const image = form?.get("image");
+  const imageData = image instanceof File && image.size ? await saveCoverImage(image, `listings/${user.id}`) : null;
   const [listing] = await db
     .insert(listings)
-    .values({ sellerId: user.id, title, description, category, priceCents, currency: "USD" })
+    .values({ sellerId: user.id, title, description, category, priceCents, currency: "USD", imageKey: imageData?.key ?? null, imageType: imageData?.type ?? null })
     .returning();
   return publicListing({ listing, seller });
 }
@@ -538,7 +568,8 @@ async function vipManage(req: Request) {
 
 async function vipAddItem(req: Request) {
   await requireOwner(req);
-  const body = await readJson(req);
+  const form = await req.formData();
+  const body = Object.fromEntries(form.entries());
   const kind = VIP_KINDS.includes(str(body.kind, 20)) ? str(body.kind, 20) : "Beat";
   const title = str(body.title, 100);
   const description = str(body.description, 1000);
@@ -551,7 +582,9 @@ async function vipAddItem(req: Request) {
     /* invalid */
   }
   if (!parsed || parsed.protocol !== "https:") throw new HttpError(422, "Paste the Google Drive share link (starting with https://).");
-  const [item] = await db.insert(vipItems).values({ kind, title, description, downloadUrl }).returning();
+  const image = form.get("image");
+  const imageData = image instanceof File && image.size ? await saveCoverImage(image, `vault/${kind.toLowerCase()}`) : null;
+  const [item] = await db.insert(vipItems).values({ kind, title, description, downloadUrl, imageKey: imageData?.key ?? null, imageType: imageData?.type ?? null }).returning();
   return item;
 }
 
@@ -584,6 +617,8 @@ async function route(req: Request): Promise<unknown> {
 
   if (path === "/api/me" && method === "GET") return me(req);
   if (path === "/api/seller" && method === "PUT") return saveSeller(req);
+  const listingImageMatch = path.match(/^\/api\/listings\/(\d+)\/image$/);
+  if (listingImageMatch && method === "GET") return listingImage(Number(listingImageMatch[1]));
   if (path === "/api/listings" && method === "GET") return listListings();
   if (path === "/api/listings" && method === "POST") return createListing(req);
   if (path === "/api/shop" && method === "GET") return myShop(req);
@@ -595,6 +630,8 @@ async function route(req: Request): Promise<unknown> {
   if (path === "/api/vip/capture" && method === "POST") return vipCapture(req);
   if (path === "/api/vip/manage" && method === "GET") return vipManage(req);
   if (path === "/api/vip/items" && method === "POST") return vipAddItem(req);
+  const vaultImageMatch = path.match(/^\/api\/vip\/items\/(\d+)\/image$/);
+  if (vaultImageMatch && method === "GET") return vaultImage(Number(vaultImageMatch[1]));
   const vipMatch = path.match(/^\/api\/vip\/items\/(\d+)(\/download)?$/);
   if (vipMatch && vipMatch[2] && method === "GET") return vipDownload(req, Number(vipMatch[1]));
   if (vipMatch && !vipMatch[2] && method === "DELETE") return vipRemoveItem(req, Number(vipMatch[1]));
