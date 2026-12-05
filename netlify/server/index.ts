@@ -463,7 +463,7 @@ function directDownloadUrl(url: string) {
 }
 
 function publicVipItem(i: typeof vipItems.$inferSelect) {
-  return { id: i.id, kind: i.kind, title: i.title, description: i.description, createdAt: i.createdAt };
+  return { id: i.id, kind: i.kind, title: i.title, description: i.description, imageUrl: i.imageKey ? `/api/vip/items/${i.id}/image` : null, createdAt: i.createdAt };
 }
 
 async function vipOverview(req: Request) {
