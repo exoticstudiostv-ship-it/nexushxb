@@ -1,7 +1,8 @@
 import type { Config, Context } from "@netlify/server";
+import { getStore } from "@netlify/blobs";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { listings, orders, sellers, vipItems, vipPurchases } from "../../db/schema.js";
+import { listings, orders, posts, sellers, vipItems, vipPurchases } from "../../db/schema.js";
 import { PayPalError, captureOrder, createOrder, isPayPalConfigured, type PayPalOrder } from "../../lib/paypal.js";
 
 export const config: Config = { path: "/api/*" };
@@ -111,6 +112,69 @@ async function getSeller(userId: string) {
 
 function centsFromValue(value: string | undefined) {
   return value ? Math.round(Number(value) * 100) : NaN;
+}
+
+
+const postMedia = getStore("nexus-community-media");
+const MAX_POST_UPLOAD = 100 * 1024 * 1024;
+
+function publicPost(p: typeof posts.$inferSelect) {
+  return { id: p.id, authorId: p.authorId, authorName: p.authorName, authorRole: p.authorRole,
+    caption: p.caption, mediaType: p.mediaType, mediaName: p.mediaName,
+    mediaUrl: p.mediaKey ? `/api/posts/${p.id}/media` : null, createdAt: p.createdAt };
+}
+
+async function listPosts(req: Request) {
+  const user = await getAuthUser(req);
+  const mine = new URL(req.url).searchParams.get("mine") === "1";
+  if (mine && !user) throw new HttpError(401, "Please log in to view your posts.");
+  const rows = mine
+    ? await db.select().from(posts).where(eq(posts.authorId, user!.id)).orderBy(desc(posts.createdAt)).limit(100)
+    : await db.select().from(posts).orderBy(desc(posts.createdAt)).limit(100);
+  return rows.map(publicPost);
+}
+
+async function createPost(req: Request) {
+  const user = await requireUser(req);
+  const form = await req.formData();
+  const caption = str(form.get("caption"), 2000);
+  const file = form.get("media");
+  if (!caption && !(file instanceof File && file.size)) throw new HttpError(422, "Write something or choose a photo, video, or audio file.");
+  let mediaKey: string | null = null;
+  let mediaType: string | null = null;
+  let mediaName: string | null = null;
+  if (file instanceof File && file.size) {
+    if (file.size > MAX_POST_UPLOAD) throw new HttpError(413, "Uploads are limited to 100 MB per post.");
+    const allowed = /^(image\/|video\/|audio\/)/i;
+    if (!allowed.test(file.type)) throw new HttpError(415, "Choose an image, video, or audio file.");
+    mediaKey = `posts/${user.id}/${crypto.randomUUID()}`;
+    mediaType = file.type;
+    mediaName = str(file.name, 180) || "upload";
+    await postMedia.set(mediaKey, file, { metadata: { contentType: mediaType, ownerId: user.id } });
+  }
+  try {
+    const [post] = await db.insert(posts).values({
+      authorId: user.id, authorName: str(user.name, 60) || user.email.split("@")[0],
+      authorRole: "Creator", caption, mediaKey, mediaType, mediaName,
+    }).returning();
+    return publicPost(post);
+  } catch (err) {
+    if (mediaKey) await postMedia.delete(mediaKey).catch(() => {});
+    throw err;
+  }
+}
+
+async function postMediaResponse(id: number) {
+  const [post] = await db.select().from(posts).where(eq(posts.id, id));
+  if (!post?.mediaKey || !post.mediaType) throw new HttpError(404, "Media not found.");
+  const blob = await postMedia.get(post.mediaKey, { type: "blob" });
+  if (!blob) throw new HttpError(404, "Media not found.");
+  return new Response(blob, { headers: {
+    "Content-Type": post.mediaType,
+    "Content-Disposition": `inline; filename="${(post.mediaName || "upload").replace(/["\\\\\r\n]/g, "_")}"`,
+    "Cache-Control": "public, max-age=3600",
+    "X-Content-Type-Options": "nosniff",
+  }});
 }
 
 // ---------- route handlers ----------
@@ -513,6 +577,11 @@ async function route(req: Request): Promise<unknown> {
 
   if (method !== "GET" && !sameOrigin(req)) throw new HttpError(403, "Cross-site request blocked.");
 
+  if (path === "/api/posts" && method === "GET") return listPosts(req);
+  if (path === "/api/posts" && method === "POST") return createPost(req);
+  const postMediaMatch = path.match(/^\/api\/posts\/(\d+)\/media$/);
+  if (postMediaMatch && method === "GET") return postMediaResponse(Number(postMediaMatch[1]));
+
   if (path === "/api/me" && method === "GET") return me(req);
   if (path === "/api/seller" && method === "PUT") return saveSeller(req);
   if (path === "/api/listings" && method === "GET") return listListings();
@@ -539,6 +608,7 @@ async function route(req: Request): Promise<unknown> {
 export default async (req: Request, _context: Context) => {
   try {
     const data = await route(req);
+    if (data instanceof Response) return data;
     return Response.json(data, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     if (err instanceof HttpError) return Response.json({ error: err.message }, { status: err.status });
