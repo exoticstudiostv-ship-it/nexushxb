@@ -372,10 +372,11 @@ async function loadListings() {
   } else {
     list.innerHTML = listingsCache
       .map(
-        (l) => `<div class="market-item">${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px">` : `<div class="market-thumb">${CATEGORY_ICONS[l.category] || "✧"}</div>`}<div class="meta"><strong>${esc(l.title)}</strong><p>${esc(l.category)} · ${esc(l.sellerName)}</p><b>${money(l.priceCents, l.currency)}</b></div><button class="btn small ghost" onclick="shareNexusItem('listing',${l.id})">↗ Share</button><button class="btn small" data-view="${l.id}">View</button></div>`,
+        (l) => `<div class="market-item">${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px">` : `<div class="market-thumb">${CATEGORY_ICONS[l.category] || "✧"}</div>`}<div class="meta"><strong>${esc(l.title)}</strong><p>${esc(l.category)} · ${esc(l.sellerName)}</p><b>${money(l.priceCents, l.currency)}</b></div><button class="btn small ghost" onclick="shareNexusItem('listing',${l.id})">↗ Share</button>${currentUser && currentUser.id === l.sellerId ? `<button class="btn small ghost" data-edit-listing="${l.id}">✎ Edit</button>` : ""}<button class="btn small" data-view="${l.id}">View</button></div>`,
       )
       .join("");
   }
+  list.querySelectorAll("[data-edit-listing]").forEach((b) => b.addEventListener("click", () => openListingForm(listingsCache.find((l) => l.id === Number(b.dataset.editListing)))));
   list.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => openListing(Number(b.dataset.view))));
   list.querySelector("[data-new-listing]")?.addEventListener("click", openListingForm);
 }
