@@ -763,7 +763,7 @@ async function handleVipReturn() {
 async function openSharedNexusItem(){
  const p=new URLSearchParams(location.search),t=p.get("nexus"),id=Number(p.get("id"));if(!t||!Number.isInteger(id)||id<1)return;
  if(t==="listing"){window.go?.("market");if(listingsCache.some(x=>x.id===id))openListing(id);else notify("This listing is no longer available.");}
- else if(t==="post"){window.go?.("discover");let n=document.querySelector('#feedPosts [data-post-id="'+id+'"]');if(!n){await loadPosts();n=document.querySelector('#feedPosts [data-post-id="'+id+'"]');}if(n)n.scrollIntoView({behavior:"smooth",block:"center"});else notify("This post may have been removed.");}
+ else if(t==="post"){window.go?.("feed");let n=document.querySelector('#feedPosts [data-post-id="'+id+'"]');if(!n){await loadPosts();n=document.querySelector('#feedPosts [data-post-id="'+id+'"]');}if(n)n.scrollIntoView({behavior:"smooth",block:"center"});else notify("This post may have been removed.");}
  else if(t==="vault"){window.go?.("profile");let n=document.querySelector('[data-vip-item="'+id+'"]');if(n)n.scrollIntoView({behavior:"smooth",block:"center"});else notify("This vault item may no longer be available.");}
 }
 async function shareNexusItem(type,id){const u=new URL(location.origin+location.pathname);u.searchParams.set('nexus',type);u.searchParams.set('id',String(id));const link=u.toString();if(navigator.share){try{await navigator.share({title:'NEXUS',url:link});return;}catch(e){if(e&&e.name==='AbortError')return;}}try{await navigator.clipboard.writeText(link);notify('Share link copied to clipboard.');}catch(e){window.prompt('Copy your NEXUS share link:',link);}}
