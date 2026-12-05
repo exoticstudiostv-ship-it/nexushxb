@@ -760,6 +760,8 @@ async function handleVipReturn() {
 }
 
 
+function shareNexusItem(type,id){const u=new URL(location.href);u.search='';u.hash='';u.searchParams.set('nexus',type);u.searchParams.set('id',String(id));const link=u.toString();if(navigator.share)navigator.share({title:'NEXUS',url:link}).catch(()=>{});else if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(link).then(()=>notify('Share link copied.')).catch(()=>window.prompt('Copy link:',link));else window.prompt('Copy link:',link);}
+
 // ---------- persistent community posts ----------
 function postMarkup(p) {
   const initialsText = String(p.authorName || "Creator").split(/\s+/).map(x => x[0]).join("").slice(0,2).toUpperCase();
@@ -768,7 +770,7 @@ function postMarkup(p) {
   else if (p.mediaUrl && p.mediaType?.startsWith("video/")) media = `<video controls playsinline preload="metadata" src="${esc(p.mediaUrl)}" style="width:100%;max-height:520px;border-radius:12px;margin:8px 0;background:#090910"></video>`;
   else if (p.mediaUrl && p.mediaType?.startsWith("audio/")) media = `<audio controls preload="metadata" src="${esc(p.mediaUrl)}" style="width:100%;margin:12px 0"></audio>`;
   const when = p.createdAt ? new Date(p.createdAt).toLocaleString() : "Just now";
-  return `<article class="post"><div class="post-head"><div class="avatar">${esc(initialsText)}</div><div class="meta"><strong>${esc(p.authorName)} <span class="tag">${esc(p.authorRole || "Creator")}</span></strong><small>${esc(when)}</small></div></div>${p.caption ? `<p style="white-space:pre-wrap">${esc(p.caption)}</p>` : ""}${media}</article>`;
+  return `<article class="post" data-post-id="${p.id}"><div class="post-head"><div class="avatar">${esc(initialsText)}</div><div class="meta"><strong>${esc(p.authorName)} <span class="tag">${esc(p.authorRole || "Creator")}</span></strong><small>${esc(when)}</small></div></div>${p.caption ? `<p style="white-space:pre-wrap">${esc(p.caption)}</p>` : ""}${media}</article>`;
 }
 async function loadPosts() {
   const feed = $("feedPosts");
@@ -878,6 +880,7 @@ async function boot() {
   await Promise.all([refreshAccount(), loadListings(), loadPosts()]);
   handleCheckoutReturn();
   handleVipReturn();
+  openSharedNexusItem();
 }
 
 boot();
