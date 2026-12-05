@@ -671,6 +671,24 @@ function renderVip() {
   );
   $("vipAdd")?.addEventListener("click", openVipItemForm);
   $("vipUnlock")?.addEventListener("click", startVipCheckout);
+  const marketUnlock = $("vipMarketUnlock");
+  if (marketUnlock) {
+    if (vip.isOwner) {
+      marketUnlock.textContent = "Manage VIP Vault";
+      marketUnlock.addEventListener("click", openVip);
+    } else if (vip.isVip) {
+      marketUnlock.textContent = "✓ VIP Access Unlocked";
+      marketUnlock.disabled = true;
+    } else if (vip.pending) {
+      marketUnlock.textContent = "Payment processing…";
+      marketUnlock.disabled = true;
+    } else if (vip.paypalReady) {
+      marketUnlock.addEventListener("click", startVipCheckout);
+    } else {
+      marketUnlock.textContent = "VIP checkout unavailable";
+      marketUnlock.disabled = true;
+    }
+  }
 }
 
 async function vipDownload(id, btn) {
