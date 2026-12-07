@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NEXUS — The creative community</title>
+<link rel="stylesheet" href="/track-player.css">
 <style>
 .item-actions.creator-actions{justify-content:flex-start;align-items:center}
 .nav a{color:#b8b7c8;text-decoration:none;text-align:left;padding:12px 14px;border-radius:12px;display:flex;gap:13px;align-items:center;font-weight:600}.nav a:hover,.nav a:focus-visible{background:#29233b;color:#fff}.nav svg.ico{height:18px;flex:0 0 20px}.nav-external{margin-left:auto;color:var(--muted)}
@@ -47,6 +48,21 @@ input[type="file"]:focus-visible{outline:3px solid #f16cba;outline-offset:3px}
 </main>
 <aside class="right" aria-label="Get started"><div class="panel"><h3>Make your profile easy to find</h3><p class="muted" style="font-size:12px">Add a creative role and a short bio so other members know what you make and how you want to collaborate.</p><button class="btn small" style="width:100%" onclick="go('profile')">Open your profile</button></div></aside>
 </div>
+<section class="track-dock" id="trackPlayer" aria-label="Nexus media player" hidden>
+  <div class="track-dock-info">
+    <svg class="track-dock-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4m4-7v10m4-13v16m4-13v10m4-7v4"/></svg>
+    <div class="track-dock-copy">
+      <span class="track-label">Nexus player</span>
+      <strong id="trackTitle"></strong>
+      <span id="trackArtist"></span>
+    </div>
+  </div>
+  <audio id="trackAudio" controls preload="none" aria-labelledby="trackTitle"></audio>
+  <button type="button" class="track-close" aria-label="Close player and stop playback">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+  </button>
+  <p id="trackStatus" role="status"></p>
+</section>
 <div class="toast" id="toast" role="status"></div>
 <script>
 function go(page) {
