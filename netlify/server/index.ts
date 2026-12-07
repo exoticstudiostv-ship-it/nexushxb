@@ -1,6 +1,7 @@
 import type { Config, Context } from "@netlify/server";
 import { getStore } from "@netlify/blobs";
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { addMissingCreatorProfiles, creatorProfileFields } from "../../db/creator-directory.js";
 import { db } from "../../db/index.js";
 import { creatorProfiles, directMessages, listings, orders, posts, sellers, vipItems, vipPurchases } from "../../db/schema.js";
 import { PayPalError, captureOrder, createOrder, isPayPalConfigured, type PayPalOrder } from "../../lib/paypal.js";
@@ -47,13 +48,13 @@ async function getAuthUser(req: Request): Promise<AuthUser | null> {
     const data = (await res.json()) as {
       id: string;
       email: string;
-      user_metadata?: { full_name?: string; creative_role?: string; bio?: string };
+      user_metadata?: { full_name?: string; name?: string; creative_role?: string; bio?: string };
       app_metadata?: { roles?: string[] };
     };
     const user = {
       id: data.id,
       email: data.email,
-      name: data.user_metadata?.full_name,
+      name: data.user_metadata?.full_name || data.user_metadata?.name,
       creativeRole: data.user_metadata?.creative_role || "Creator",
       bio: data.user_metadata?.bio || "",
       roles: Array.isArray(data.app_metadata?.roles) ? data.app_metadata.roles : [],
@@ -206,48 +207,41 @@ async function postMediaResponse(id: number) {
 }
 
 
-async function saveCreatorProfile(user: AuthUser) {
-  const displayName = str(user.name, 60) || user.email.split("@")[0];
-  const [profile] = await db.insert(creatorProfiles).values({
-    userId: user.id, displayName, creativeRole: str(user.creativeRole, 60) || "Creator", bio: str(user.bio, 500),
-  }).onConflictDoUpdate({ target: creatorProfiles.userId, set: {
-    displayName, creativeRole: str(user.creativeRole, 60) || "Creator", bio: str(user.bio, 500),
-  }}).returning();
-  return profile;
-}
+const creatorProfileColumns = {
+  userId: creatorProfiles.userId,
+  displayName: creatorProfiles.displayName,
+  creativeRole: creatorProfiles.creativeRole,
+  bio: creatorProfiles.bio,
+};
 
 async function updateCreatorProfile(req: Request) {
   const user = await requireUser(req);
   const body = await readJson(req);
-  const displayName = str(body.displayName, 60) || user.email.split("@")[0];
-  const creativeRole = str(body.creativeRole, 60) || "Creator";
-  const bio = str(body.bio, 500);
-  const [profile] = await db.insert(creatorProfiles).values({
-    userId: user.id, displayName, creativeRole, bio,
-  }).onConflictDoUpdate({ target: creatorProfiles.userId, set: {
-    displayName, creativeRole, bio,
-  }}).returning();
-  return { userId: profile.userId, displayName: profile.displayName, creativeRole: profile.creativeRole, bio: profile.bio };
+  const fields = creatorProfileFields(body.displayName, body.creativeRole, body.bio);
+  const [profile] = await db.insert(creatorProfiles).values({ userId: user.id, ...fields })
+    .onConflictDoUpdate({ target: creatorProfiles.userId, set: fields }).returning(creatorProfileColumns);
+  return profile;
 }
 
 async function searchCreators(req: Request) {
-  const user = await getAuthUser(req);
-  const q = (new URL(req.url).searchParams.get("q") || "").trim().toLowerCase();
-  // Directory results are newest-first. Do not cap the source rows before filtering:
-  // doing so made older creators impossible to find once the directory grew.
-  const rows = await db.select().from(creatorProfiles).orderBy(desc(creatorProfiles.updatedAt));
-  return rows.filter(p => (!user || p.userId !== user.id) && (!q || p.displayName.toLowerCase().includes(q) || p.creativeRole.toLowerCase().includes(q) || p.bio.toLowerCase().includes(q)))
-    .slice(0, 60).map(p => ({ userId:p.userId, displayName:p.displayName, creativeRole:p.creativeRole, bio:p.bio }));
+  const query = str(new URL(req.url).searchParams.get("q"), 120);
+  const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
+  const matches = query ? or(
+    ilike(creatorProfiles.displayName, pattern),
+    ilike(creatorProfiles.creativeRole, pattern),
+    ilike(creatorProfiles.bio, pattern),
+  ) : undefined;
+  return db.select(creatorProfileColumns).from(creatorProfiles).where(matches)
+    .orderBy(desc(creatorProfiles.updatedAt), creatorProfiles.userId).limit(60);
 }
 
-async function creatorProfile(req: Request, id: string) {
-  const user = await requireUser(req);
-  const [profile] = await db.select().from(creatorProfiles).where(eq(creatorProfiles.userId,id)).limit(1);
+async function creatorProfile(id: string) {
+  const [profile] = await db.select(creatorProfileColumns).from(creatorProfiles).where(eq(creatorProfiles.userId,id)).limit(1);
   if (!profile) throw new HttpError(404, "Creator profile not found.");
   const rows = await db.select({ listing:listings, seller:{displayName:sellers.displayName} }).from(listings)
     .innerJoin(sellers,eq(listings.sellerId,sellers.userId))
     .where(and(eq(listings.sellerId,id),eq(listings.active,true))).orderBy(desc(listings.createdAt)).limit(50);
-  return { profile:{ userId:profile.userId, displayName:profile.displayName, creativeRole:profile.creativeRole, bio:profile.bio }, listings:rows.map(publicListing) };
+  return { profile, listings:rows.map(publicListing) };
 }
 
 async function listDirectMessages(req: Request) {
@@ -278,7 +272,7 @@ async function me(req: Request) {
   const user = await getAuthUser(req);
   if (!user) return { user: null, seller: null, paypalReady: isPayPalConfigured() };
   const seller = await getSeller(user.id);
-  await saveCreatorProfile(user);
+  await addMissingCreatorProfiles([{ userId: user.id, ...creatorProfileFields(user.name, user.creativeRole, user.bio) }]);
   return { user, seller, paypalReady: isPayPalConfigured() };
 }
 
@@ -645,7 +639,6 @@ async function vipCapture(req: Request) {
 
 async function vipManage(req: Request) {
   await requireOwner(req);
-  const items = await db.select().from(vipItems).where(eq(vipItems.active, true)).orderBy(desc(vipItems.createdAt));
   const members = await db
     .select({ email: vipPurchases.userEmail, amountCents: vipPurchases.amountCents, completedAt: vipPurchases.completedAt })
     .from(vipPurchases)
@@ -656,11 +649,18 @@ async function vipManage(req: Request) {
     .select({ total: sql<number>`coalesce(sum(${vipPurchases.amountCents}), 0)::int`, count: sql<number>`count(*)::int` })
     .from(vipPurchases)
     .where(eq(vipPurchases.status, "completed"));
-  return { items, members, memberCount: count, revenueCents: total, currency: VIP_CURRENCY };
+  return { members, memberCount: count, revenueCents: total, currency: VIP_CURRENCY };
 }
 
-async function vipAddItem(req: Request) {
+async function saveVipItem(req: Request, id?: number) {
   await requireOwner(req);
+  if (!(req.headers.get("content-type") || "").includes("multipart/form-data")) throw new HttpError(400, "Submit the VIP item form again.");
+  const existing = id !== undefined;
+  const activeItem = existing ? and(eq(vipItems.id, id), eq(vipItems.active, true)) : undefined;
+  if (existing) {
+    const [current] = await db.select({ id: vipItems.id }).from(vipItems).where(activeItem);
+    if (!current) throw new HttpError(404, "Item not found.");
+  }
   const form = await req.formData();
   const body = Object.fromEntries(form.entries());
   const kind = VIP_KINDS.includes(str(body.kind, 20)) ? str(body.kind, 20) : "Beat";
@@ -668,17 +668,18 @@ async function vipAddItem(req: Request) {
   const description = str(body.description, 1000);
   const downloadUrl = str(body.downloadUrl, 2000);
   if (title.length < 2) throw new HttpError(422, "Give this item a name.");
-  let parsed: URL | null = null;
-  try {
-    parsed = new URL(downloadUrl);
-  } catch {
-    /* invalid */
+  if (!existing || downloadUrl) {
+    const parsed = URL.parse(downloadUrl);
+    if (parsed?.protocol !== "https:") throw new HttpError(422, "Paste the Google Drive share link (starting with https://).");
   }
-  if (!parsed || parsed.protocol !== "https:") throw new HttpError(422, "Paste the Google Drive share link (starting with https://).");
   const image = form.get("image");
   const imageData = image instanceof File && image.size ? await saveCoverImage(image, `vault/${kind.toLowerCase()}`) : null;
-  const [item] = await db.insert(vipItems).values({ kind, title, description, downloadUrl, imageKey: imageData?.key ?? null, imageType: imageData?.type ?? null }).returning();
-  return item;
+  const fields = { kind, title, description, ...(imageData ? { imageKey: imageData.key, imageType: imageData.type } : {}) };
+  const [item] = existing
+    ? await db.update(vipItems).set({ ...fields, ...(downloadUrl ? { downloadUrl } : {}) }).where(activeItem).returning()
+    : await db.insert(vipItems).values({ ...fields, downloadUrl }).returning();
+  if (!item) throw new HttpError(404, "Item not found.");
+  return publicVipItem(item);
 }
 
 async function vipRemoveItem(req: Request, id: number) {
@@ -712,7 +713,7 @@ async function route(req: Request): Promise<unknown> {
   if (path === "/api/profile" && method === "PUT") return updateCreatorProfile(req);
   if (path === "/api/creators" && method === "GET") return searchCreators(req);
   const creatorMatch = path.match(/^\/api\/creators\/([^/]+)$/);
-  if (creatorMatch && method === "GET") return creatorProfile(req, decodeURIComponent(creatorMatch[1]));
+  if (creatorMatch && method === "GET") return creatorProfile(decodeURIComponent(creatorMatch[1]));
   if (path === "/api/messages" && method === "GET") return listDirectMessages(req);
   if (path === "/api/messages" && method === "POST") return sendDirectMessage(req);
   if (path === "/api/seller" && method === "PUT") return saveSeller(req);
@@ -730,11 +731,12 @@ async function route(req: Request): Promise<unknown> {
   if (path === "/api/vip/checkout" && method === "POST") return vipCheckout(req);
   if (path === "/api/vip/capture" && method === "POST") return vipCapture(req);
   if (path === "/api/vip/manage" && method === "GET") return vipManage(req);
-  if (path === "/api/vip/items" && method === "POST") return vipAddItem(req);
+  if (path === "/api/vip/items" && method === "POST") return saveVipItem(req);
   const vaultImageMatch = path.match(/^\/api\/vip\/items\/(\d+)\/image$/);
   if (vaultImageMatch && method === "GET") return vaultImage(Number(vaultImageMatch[1]));
   const vipMatch = path.match(/^\/api\/vip\/items\/(\d+)(\/download)?$/);
   if (vipMatch && vipMatch[2] && method === "GET") return vipDownload(req, Number(vipMatch[1]));
+  if (vipMatch && !vipMatch[2] && method === "PUT") return saveVipItem(req, Number(vipMatch[1]));
   if (vipMatch && !vipMatch[2] && method === "DELETE") return vipRemoveItem(req, Number(vipMatch[1]));
 
   const listingMatch = path.match(/^\/api\/listings\/(\d+)$/);

@@ -37,6 +37,8 @@ let currentUser = null;
 let seller = null;
 let paypalReady = false;
 let listingsCache = [];
+let listingsLoaded = false;
+let creatorSearchRequest = 0;
 
 function openC(title, html) {
   $("cTitle").textContent = title;
@@ -237,6 +239,7 @@ async function finishLogin(user, message) {
   closeC();
   notify(message);
   await refreshAccount();
+  searchCreators();
   const next = afterAuth;
   afterAuth = null;
   if (next) next();
@@ -289,9 +292,12 @@ function openProfileEditor() {
     if (name.length < 2) return setError(form, "Add your display name.");
     setBusy(form, true, "Saving…");
     try {
-      currentUser = await updateUser({ data: { full_name: name, creative_role: f.role, bio: String(f.bio || "").trim() } });
+      const bio = String(f.bio || "").trim();
+      currentUser = await updateUser({ data: { full_name: name, creative_role: f.role, bio } });
+      await api("/api/profile", { method: "PUT", body: JSON.stringify({ displayName: name, creativeRole: f.role, bio }) });
       closeC();
       renderAccount();
+      searchCreators();
       notify("Profile saved.");
     } catch (err) {
       setError(form, authMessage(err));
@@ -312,6 +318,8 @@ async function doLogout() {
   closeC();
   renderAccount();
   renderShop(null);
+  renderListings();
+  searchCreators();
   loadVip();
   notify("You're logged out.");
 }
@@ -349,20 +357,52 @@ function renderAccount() {
 }
 
 
-async function searchCreators(term='') {
- const grid=$('creatorGrid'); if(!grid)return;
- const query=String(term||'').trim();
- grid.innerHTML='<p class="muted">Loading '+(query?'matching creators':'newest members')+'…</p>';
- try {
-  const people=await api('/api/creators?q='+encodeURIComponent(query));
-  const cards=people.map(p=>'<article class="creator-card"><div class="post-head"><div class="avatar">'+esc((p.displayName||'C').slice(0,2).toUpperCase())+'</div><div class="meta"><strong>'+esc(p.displayName)+'</strong><small>'+esc(p.creativeRole)+'</small></div></div><p>'+esc(p.bio||'NEXUS creator')+'</p><button class="btn small" data-profile="'+esc(p.userId)+'">View profile</button> <button class="btn small ghost" data-message="'+esc(p.userId)+'">Message</button></article>').join('');
-  grid.innerHTML='<div class="directory-heading"><strong>'+(query?'Search results':'Recently joined members')+'</strong><span class="muted">'+people.length+' creator'+(people.length===1?'':'s')+'</span></div>'+(cards||'<p class="muted">'+(query?'No creators match that search. Try a name or creative role.':'No members have joined yet. New creators will appear here automatically.')+'</p>');
-  grid.querySelectorAll('[data-profile]').forEach(b=>b.addEventListener('click',()=>openCreatorProfile(b.dataset.profile)));
-  grid.querySelectorAll('[data-message]').forEach(b=>b.addEventListener('click',()=>openConversation(b.dataset.message)));
- } catch(e){grid.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}
+async function searchCreators(term = $("memberQuery")?.value || "") {
+  const grid = $("creatorGrid");
+  if (!grid) return;
+  const query = term.trim();
+  const request = ++creatorSearchRequest;
+  grid.innerHTML = `<p class="muted">Loading ${query ? "matching members" : "recent members"}…</p>`;
+  try {
+    const people = await api(`/api/creators?q=${encodeURIComponent(query)}`);
+    if (request !== creatorSearchRequest) return;
+    const cards = people.map((person) => {
+      const own = person.userId === currentUser?.id;
+      return `<article class="creator-card"><div class="post-head"><div class="avatar">${esc(person.displayName.slice(0, 2).toUpperCase())}</div><div class="meta"><strong>${esc(person.displayName)}${own ? " (you)" : ""}</strong><small>${esc(person.creativeRole)}</small></div></div><p>${esc(person.bio || "Nexus member")}</p><button class="btn small" data-profile="${esc(person.userId)}">View profile</button>${own ? "" : ` <button class="btn small ghost" data-message="${esc(person.userId)}">Message</button>`}</article>`;
+    }).join("");
+    grid.innerHTML = `<div class="directory-heading"><strong>${query ? "Search results" : "Recently joined members"}</strong><span class="muted">${people.length === 60 ? "Showing " : ""}${people.length} member${people.length === 1 ? "" : "s"}</span></div>${cards || `<p class="muted">${query ? "No members match that search. Try a name, creative role, or keyword." : "No members are listed yet."}</p>`}`;
+    grid.querySelectorAll("[data-profile]").forEach((button) => button.addEventListener("click", () => openCreatorProfile(button.dataset.profile)));
+    grid.querySelectorAll("[data-message]").forEach((button) => button.addEventListener("click", () => openConversation(button.dataset.message)));
+  } catch (err) {
+    if (request === creatorSearchRequest) grid.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+  }
 }
-function searchAll(){const term=$('search')?.value?.trim()||'';window.go?.('discover');searchCreators(term);}
-async function openCreatorProfile(id){try{const d=await api('/api/creators/'+encodeURIComponent(id)),p=d.profile;const items=d.listings.length?d.listings.map(l=>'<div class="market-item"><div class="meta"><strong>'+esc(l.title)+'</strong><p>'+esc(l.category)+'</p><b>'+money(l.priceCents,l.currency)+'</b></div></div>').join(''):'<p class="muted">No marketplace listings yet.</p>';openC(p.displayName,'<div class="post-head"><div class="avatar">'+esc(p.displayName.slice(0,2).toUpperCase())+'</div><div class="meta"><strong>'+esc(p.displayName)+'</strong><small>'+esc(p.creativeRole)+'</small></div></div><p>'+esc(p.bio||'No bio added yet.')+'</p><h3>Marketplace</h3>'+items+'<div class="modal-actions"><button class="btn ghost" data-close>Close</button><button class="btn" id="profileMessage">Message</button></div>');$('cBody').querySelector('[data-close]').addEventListener('click',closeC);$('profileMessage').addEventListener('click',()=>openConversation(id));}catch(e){notify(e.message);}}
+
+function searchAll() {
+  const term = $("search").value.trim();
+  $("memberQuery").value = term;
+  window.go?.("discover");
+  searchCreators(term);
+}
+
+async function openCreatorProfile(id) {
+  try {
+    const { profile, listings } = await api(`/api/creators/${encodeURIComponent(id)}`);
+    const own = profile.userId === currentUser?.id;
+    const items = listings.map((listing) => `<div class="market-item"><div class="meta"><strong>${esc(listing.title)}</strong><p>${esc(listing.category)}</p><b>${money(listing.priceCents, listing.currency)}</b></div><button class="btn small" data-profile-listing="${listing.id}">${own ? "Edit listing" : "Purchase now"}</button></div>`).join("");
+    openC(profile.displayName, `<div class="post-head"><div class="avatar">${esc(profile.displayName.slice(0, 2).toUpperCase())}</div><div class="meta"><strong>${esc(profile.displayName)}</strong><small>${esc(profile.creativeRole)}</small></div></div><p>${esc(profile.bio || "No bio added yet.")}</p><h3>Marketplace</h3>${items || '<p class="muted">No marketplace listings yet.</p>'}<div class="modal-actions"><button class="btn ghost" data-close>Close</button>${own ? "" : '<button class="btn" id="profileMessage">Message</button>'}</div>`);
+    $("cBody").querySelector("[data-close]").addEventListener("click", closeC);
+    $("profileMessage")?.addEventListener("click", () => openConversation(id));
+    $("cBody").querySelectorAll("[data-profile-listing]").forEach((button) => button.addEventListener("click", () => {
+      const listing = listings.find((item) => item.id === Number(button.dataset.profileListing));
+      window.go?.("market");
+      if (own) openListingForm(listing);
+      else openListing(listing.id, listing);
+    }));
+  } catch (err) {
+    notify(err.message);
+  }
+}
 async function openConversation(id){if(!currentUser)return openAuth('login','Log in to message creators.');try{const p=await api('/api/creators/'+encodeURIComponent(id));const msgs=(await api('/api/messages?with='+encodeURIComponent(id))).slice().reverse();const rows=msgs.map(m=>'<p style="text-align:'+(m.senderId===currentUser.id?'right':'left')+'"><span style="display:inline-block;padding:9px 12px;border-radius:12px;background:'+(m.senderId===currentUser.id?'#49356d':'#252536')+'">'+esc(m.body)+'</span></p>').join('');openC('Chat with '+p.profile.displayName,'<div style="max-height:300px;overflow:auto">'+(rows||'<p class="muted">Say hello and start the conversation.</p>')+'</div><form id="messageForm"><label class="field">Message<textarea name="body" required maxlength="2000" placeholder="Write a message…"></textarea></label><p class="form-err"></p><div class="modal-actions"><button type="button" class="btn ghost" data-close>Close</button><button class="btn" type="submit">Send</button></div></form>');$('cBody').querySelector('[data-close]').addEventListener('click',closeC);$('messageForm').addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,body=String(new FormData(form).get('body')||'').trim();if(!body)return;setBusy(form,true,'Sending…');try{await api('/api/messages',{method:'POST',body:JSON.stringify({recipientId:id,body})});await openConversation(id);}catch(err){setError(form,err.message);}finally{setBusy(form,false);}});}catch(e){notify(e.message);}}
 async function loadMessages(){const panel=$('messagesPanel');if(!panel)return;if(!currentUser){panel.innerHTML='<p class="muted">Log in to see your messages.</p>';return;}try{const msgs=await api('/api/messages'),ids=[...new Set(msgs.map(m=>m.senderId===currentUser.id?m.recipientId:m.senderId))];if(!ids.length){panel.innerHTML='<p class="muted">No messages yet. Find a creator and start a conversation.</p><button class="btn" onclick="go(\'discover\')">Discover creators</button>';return;}const cards=await Promise.all(ids.map(async id=>{try{const p=await api('/api/creators/'+encodeURIComponent(id));return '<div class="market-item"><div class="avatar">'+esc(p.profile.displayName.slice(0,2).toUpperCase())+'</div><div class="meta"><strong>'+esc(p.profile.displayName)+'</strong></div><button class="btn small" data-chat="'+esc(id)+'">Open chat</button></div>';}catch{return '';}}));panel.innerHTML=cards.join('');panel.querySelectorAll('[data-chat]').forEach(b=>b.addEventListener('click',()=>openConversation(b.dataset.chat)));}catch(e){panel.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}}
 
@@ -373,18 +413,12 @@ async function refreshAccount() {
     const me = await api("/api/me");
     seller = me.seller;
     paypalReady = !!me.paypalReady;
-    if (currentUser) {
-      await api("/api/profile", { method: "PUT", body: JSON.stringify({
-        displayName: displayName(currentUser),
-        creativeRole: creativeRole(currentUser),
-        bio: currentUser.userMetadata?.bio || "",
-      }) });
-    }
   } catch (err) {
     seller = null;
     console.warn("NEXUS profile sync failed:", err);
   }
   renderAccount();
+  renderListings();
   await Promise.all([loadShop(), loadVip()]);
 }
 
@@ -393,34 +427,41 @@ async function loadListings() {
   if (!list) return;
   try {
     listingsCache = await api("/api/listings");
+    listingsLoaded = true;
   } catch {
+    listingsLoaded = false;
     list.innerHTML = `<p class="muted" style="margin:6px 0">We couldn't load listings right now. <button class="linkish" id="retryListings">Try again</button></p>`;
     $("retryListings").addEventListener("click", loadListings);
     return;
   }
+  renderListings();
+}
+
+function renderListings() {
+  const list = $("marketList");
+  if (!list || !listingsLoaded) return;
   if (!listingsCache.length) {
     list.innerHTML = `<div class="center" style="padding:14px 0"><div class="big-ico">◈</div><p class="muted">No listings yet. Be the first creator to sell here.</p><button class="btn small" data-new-listing>＋ Create listing</button></div>`;
   } else {
     list.innerHTML = listingsCache
       .map(
-        (l) => `<div class="market-item">${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px">` : `<div class="market-thumb">${CATEGORY_ICONS[l.category] || "✧"}</div>`}<div class="meta"><strong>${esc(l.title)}</strong><p>${esc(l.category)} · ${esc(l.sellerName)}</p><b>${money(l.priceCents, l.currency)}</b></div><button class="btn small ghost" onclick="shareNexusItem('listing',${l.id})">↗ Share</button>${currentUser && currentUser.id === l.sellerId ? `<button class="btn small ghost" data-edit-listing="${l.id}">✎ Edit</button>` : ""}<button class="btn small" data-view="${l.id}">View</button></div>`,
+        (l) => `<div class="market-item">${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px">` : `<div class="market-thumb">${CATEGORY_ICONS[l.category] || "✧"}</div>`}<div class="meta"><strong>${esc(l.title)}</strong><p>${esc(l.category)} · ${esc(l.sellerName)}</p><b>${money(l.priceCents, l.currency)}</b></div><div class="item-actions"><button class="btn small ghost" onclick="shareNexusItem('listing',${l.id})">↗ Share</button>${currentUser?.id === l.sellerId ? `<button class="btn small ghost" data-view="${l.id}">View</button><button class="btn small" data-edit-listing="${l.id}">Edit listing</button>` : `<button class="btn small" data-view="${l.id}">Purchase now</button>`}</div></div>`,
       )
       .join("");
   }
   list.querySelectorAll("[data-edit-listing]").forEach((b) => b.addEventListener("click", () => openListingForm(listingsCache.find((l) => l.id === Number(b.dataset.editListing)))));
   list.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => openListing(Number(b.dataset.view))));
-  list.querySelector("[data-new-listing]")?.addEventListener("click", openListingForm);
+  list.querySelector("[data-new-listing]")?.addEventListener("click", () => openListingForm());
 }
 
-function openListing(id) {
-  const l = listingsCache.find((x) => x.id === id);
+function openListing(id, l = listingsCache.find((item) => item.id === id)) {
   if (!l) return;
   const own = currentUser && currentUser.id === l.sellerId;
   const action = own
     ? `<button class="btn" id="editListingDetail">✎ Edit your listing</button>`
     : paypalReady
-      ? `<button class="pp-btn" id="buyBtn">Buy with PayPal</button><p class="form-note center" style="margin-top:10px">Payment goes directly to ${esc(l.sellerName)}.</p>`
-      : `<button class="pp-btn" disabled>Buy with PayPal</button><p class="form-note center" style="margin-top:10px">Checkout isn't connected yet. Check back soon.</p>`;
+      ? `<button class="pp-btn" id="buyBtn">Purchase now</button><p class="form-note center" style="margin-top:10px">Pay ${esc(l.sellerName)} directly through PayPal.</p>`
+      : `<button class="pp-btn" disabled>Purchase now</button><p class="form-note center" style="margin-top:10px">Checkout isn't connected yet. Check back soon.</p>`;
   openC(
     l.title,
     `${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:100%;max-height:300px;object-fit:contain;border-radius:12px;margin-bottom:14px">` : ""}<div class="detail-meta"><span class="pill">${esc(l.category)}</span><span class="pill">by ${esc(l.sellerName)}</span></div><div class="price-lg">${money(l.priceCents, l.currency)}</div>${l.description ? `<p style="white-space:pre-line;color:#dddbe7">${esc(l.description)}</p>` : ""}<p class="form-err" role="alert"></p>${action}`,
@@ -436,7 +477,7 @@ function openListing(id) {
     } catch (err) {
       $("cBody").querySelector(".form-err").textContent = err.message;
       btn.disabled = false;
-      btn.textContent = "Buy with PayPal";
+      btn.textContent = "Purchase now";
     }
   });
 }
@@ -462,7 +503,7 @@ function openListingForm(existing = null) {
     e.preventDefault();
     const form = e.currentTarget;
     setError(form, "");
-    setBusy(form, true, "Publishing…");
+    setBusy(form, true, existing ? "Saving…" : "Publishing…");
     try {
       await api(existing ? `/api/listings/${existing.id}` : "/api/listings", { method: existing ? "PUT" : "POST", body: new FormData(form) });
       closeC();
@@ -624,6 +665,27 @@ function openVip() {
 function renderVip() {
   const panel = $("vipPanel");
   if (!panel) return;
+  const marketUnlock = $("vipMarketUnlock");
+  if (marketUnlock) {
+    marketUnlock.onclick = null;
+    marketUnlock.disabled = false;
+    if (vip?.isOwner) {
+      marketUnlock.textContent = "Manage VIP Vault";
+      marketUnlock.onclick = openVip;
+    } else if (vip?.isVip) {
+      marketUnlock.textContent = "Open VIP Vault";
+      marketUnlock.onclick = openVip;
+    } else if (vip?.pending) {
+      marketUnlock.textContent = "Payment processing…";
+      marketUnlock.disabled = true;
+    } else if (vip?.paypalReady) {
+      marketUnlock.textContent = "Purchase now";
+      marketUnlock.onclick = startVipCheckout;
+    } else {
+      marketUnlock.textContent = "VIP checkout unavailable";
+      marketUnlock.disabled = true;
+    }
+  }
   if (!vip) {
     panel.innerHTML = `<div class="vip-in"><span class="vip-badge">◆ VIP VAULT</span><p class="muted">We couldn't load the VIP vault right now. <button class="linkish" id="vipRetry">Try again</button></p></div>`;
     $("vipRetry").addEventListener("click", loadVip);
@@ -643,8 +705,8 @@ function renderVip() {
     const btn = vip.pending
       ? `<button class="btn gold" disabled>Payment processing…</button>`
       : vip.paypalReady
-        ? `<button class="btn gold" id="vipUnlock">Unlock VIP · ${price}</button>`
-        : `<button class="btn gold" disabled>Unlock VIP · ${price}</button>`;
+        ? `<button class="btn gold" data-vip-purchase>Purchase now</button>`
+        : `<button class="btn gold" disabled>Purchase now</button>`;
     side = `<div class="vip-price"><b>${price}</b><small>ONE-TIME · LIFETIME ACCESS</small><div style="margin-top:10px">${btn}</div>${!vip.paypalReady && !vip.pending ? '<p class="form-note" style="margin:8px 0 0">Checkout opens soon.</p>' : ""}</div>`;
   }
 
@@ -664,11 +726,11 @@ function renderVip() {
     ? shown
         .map((i) => {
           const action = vip.isOwner
-            ? `<span style="display:flex;gap:6px"><button class="btn small ghost" data-vip-dl="${i.id}">Download</button><button class="btn small ghost" data-vip-rm="${i.id}">Remove</button></span>`
+            ? `<button class="btn small ghost" data-vip-dl="${i.id}">Preview download</button><button class="btn small ghost" data-vip-rm="${i.id}">Remove</button><button class="btn small gold" data-vip-edit="${i.id}">Edit item</button>`
             : unlocked
               ? `<button class="btn small gold" data-vip-dl="${i.id}">⬇ Download</button>`
               : `<span class="vip-lock">🔒 VIP</span>`;
-          return `<div class="vip-item" data-vip-item="${i.id}">${i.imageUrl ? `<img src="${esc(i.imageUrl)}" alt="${esc(i.title)} cover" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px">` : `<div class="vip-thumb${i.kind === "Plugin" ? " plugin" : ""}">${VIP_ICONS[i.kind] || "◆"}</div>`}<div class="meta"><strong>${esc(i.title)}</strong><p>${esc(i.kind)}${i.description ? " · " + esc(i.description) : ""}</p></div>${action}<button class="btn small ghost" onclick="shareNexusItem('vault',${i.id})">↗ Share</button></div>`;
+          return `<div class="vip-item" data-vip-item="${i.id}">${i.imageUrl ? `<img src="${esc(i.imageUrl)}" alt="${esc(i.title)} cover" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px">` : `<div class="vip-thumb${i.kind === "Plugin" ? " plugin" : ""}">${VIP_ICONS[i.kind] || "◆"}</div>`}<div class="meta"><strong>${esc(i.title)}</strong><p>${esc(i.kind)}${i.description ? " · " + esc(i.description) : ""}</p></div><div class="item-actions"><button class="btn small ghost" onclick="shareNexusItem('vault',${i.id})">↗ Share</button>${action}</div></div>`;
         })
         .join("")
     : `<p class="muted" style="font-size:13px;margin:10px 0">${vip.isOwner ? "Your vault is empty. Add your first plugin or beat." : vip.items.length ? "Nothing here in this category yet." : "The first drops are on the way. Check back soon."}</p>`;
@@ -695,6 +757,10 @@ function renderVip() {
     }),
   );
   panel.querySelectorAll("[data-vip-dl]").forEach((b) => b.addEventListener("click", () => vipDownload(Number(b.dataset.vipDl), b)));
+  panel.querySelectorAll("[data-vip-edit]").forEach((button) => button.addEventListener("click", () => {
+    const item = vip.items.find((entry) => entry.id === Number(button.dataset.vipEdit));
+    if (item) openVipItemForm(item);
+  }));
   panel.querySelectorAll("[data-vip-rm]").forEach((b) =>
     b.addEventListener("click", async () => {
       if (!confirm("Remove this item from the VIP vault?")) return;
@@ -709,26 +775,8 @@ function renderVip() {
       }
     }),
   );
-  $("vipAdd")?.addEventListener("click", openVipItemForm);
-  $("vipUnlock")?.addEventListener("click", startVipCheckout);
-  const marketUnlock = $("vipMarketUnlock");
-  if (marketUnlock) {
-    if (vip.isOwner) {
-      marketUnlock.textContent = "Manage VIP Vault";
-      marketUnlock.addEventListener("click", openVip);
-    } else if (vip.isVip) {
-      marketUnlock.textContent = "✓ VIP Access Unlocked";
-      marketUnlock.disabled = true;
-    } else if (vip.pending) {
-      marketUnlock.textContent = "Payment processing…";
-      marketUnlock.disabled = true;
-    } else if (vip.paypalReady) {
-      marketUnlock.addEventListener("click", startVipCheckout);
-    } else {
-      marketUnlock.textContent = "VIP checkout unavailable";
-      marketUnlock.disabled = true;
-    }
-  }
+  $("vipAdd")?.addEventListener("click", () => openVipItemForm());
+  panel.querySelector("[data-vip-purchase]")?.addEventListener("click", startVipCheckout);
 }
 
 async function vipDownload(id, btn) {
@@ -761,18 +809,18 @@ async function startVipCheckout() {
   }
 }
 
-function openVipItemForm() {
+function openVipItemForm(existing = null) {
   openC(
-    "Add to the VIP vault",
+    existing ? "Edit VIP item" : "Add to the VIP vault",
     `<form id="vipForm" novalidate>
-      <label class="field">Type<select name="kind"><option value="Beat">Beat</option><option value="Plugin">Plugin</option></select></label>
-      <label class="field">Name<input name="title" maxlength="100" required placeholder="e.g. Midnight Drill Pack Vol. 1"></label>
-      <label class="field">Google Drive link<input name="downloadUrl" type="url" required placeholder="https://drive.google.com/file/d/…"></label>
-      <p class="form-note">In Google Drive, choose Share and set General access to "Anyone with the link". Members only see this link after they pay.</p>
-      <label class="field">Description<textarea name="description" maxlength="1000" placeholder="BPM, key, formats (VST3 / AU), what's included…"></textarea></label>
-      <label class="field">Cover artwork<input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><p class="form-note">Add beat cover or plugin artwork (JPG, PNG, WEBP or GIF; max 12 MB).</p>
+      <label class="field">Type<select name="kind"><option value="Beat">Beat</option><option value="Plugin"${existing?.kind === "Plugin" ? " selected" : ""}>Plugin</option></select></label>
+      <label class="field">Name<input name="title" maxlength="100" required value="${esc(existing?.title)}" placeholder="e.g. Midnight Drill Pack Vol. 1"></label>
+      <label class="field">Google Drive link<input name="downloadUrl" type="url" ${existing ? "" : "required"} placeholder="https://drive.google.com/file/d/…"></label>
+      <p class="form-note">${existing ? "Leave the link blank to keep the current file." : 'In Google Drive, set General access to "Anyone with the link". Members only see this link after they pay.'}</p>
+      <label class="field">Description<textarea name="description" maxlength="1000" placeholder="BPM, key, formats (VST3 / AU), what's included…">${esc(existing?.description)}</textarea></label>
+      <label class="field">Cover artwork<input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><p class="form-note">${existing ? "Choose a new image only to replace the current cover." : "Add beat cover or plugin artwork (JPG, PNG, WEBP or GIF; max 12 MB)."}</p>
       <p class="form-err" role="alert"></p>
-      <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn gold">Add to vault</button></div>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn gold">${existing ? "Save changes" : "Add to vault"}</button></div>
     </form>`,
   );
   $("cBody").querySelector("[data-close]").addEventListener("click", closeC);
@@ -780,11 +828,11 @@ function openVipItemForm() {
     e.preventDefault();
     const form = e.currentTarget;
     setError(form, "");
-    setBusy(form, true, "Adding…");
+    setBusy(form, true, existing ? "Saving…" : "Adding…");
     try {
-      await api("/api/vip/items", { method: "POST", body: new FormData(form) });
+      await api(existing ? `/api/vip/items/${existing.id}` : "/api/vip/items", { method: existing ? "PUT" : "POST", body: new FormData(form) });
       closeC();
-      notify("Added to the VIP vault.");
+      notify(existing ? "VIP item updated." : "Added to the VIP vault.");
       await loadVip();
     } catch (err) {
       if (err.status === 401) return openAuth("login", "Your session expired. Log in again to continue.");
@@ -893,6 +941,15 @@ let pendingInviteToken = null;
 
 Object.assign(window, { openAuth, openAccount, openProfileEditor, openListingForm, openVip, closeC });
 
+$("memberSearch")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  $("search").value = $("memberQuery").value;
+  searchCreators();
+});
+$("search")?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.isComposing) searchAll();
+});
+
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && $("cmodal").classList.contains("show")) closeC();
 });
@@ -904,17 +961,21 @@ onAuthChange((event, user) => {
       seller = null;
       renderAccount();
       renderShop(null);
+      renderListings();
+      searchCreators();
       loadVip();
     }
   } else if (event === "login" || event === "user_updated") {
     if (user && (!currentUser || currentUser.id !== user.id)) {
       currentUser = user;
-      refreshAccount();
+      refreshAccount().then(() => searchCreators());
     }
   }
 });
 
 async function boot() {
+  const page = new URLSearchParams(location.search).get("page");
+  if (page === "market" || page === "discover") window.go?.(page);
   try {
     const result = await handleAuthCallback();
     if (result) {
