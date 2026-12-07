@@ -1,9 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "747b23a9-1e1f-45a1-adde-81439bddb424",
+  "id": "0cf64105-5b6a-494d-b1f5-9689938072fd",
   "prevIds": [
-    "425dee5c-9479-4807-bf68-698c680fb0f6"
+    "634001d8-838e-43ea-87dd-ece7b408b463"
   ],
   "ddl": [
     {
@@ -1523,5 +1523,10 @@
       "table": "friendships"
     }
   ],
-  "renames": []
+  "renames": [
+    "public.friendships.addressee_id->public.friendships.recipient_id",
+    "public.friendships.created_at->public.friendships.requested_at",
+    "public.friendships.responded_at->public.friendships.accepted_at",
+    "public.friendships.friendships_addressee_idx->public.friendships.friendships_recipient_idx"
+  ]
 }
