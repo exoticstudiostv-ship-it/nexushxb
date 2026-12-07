@@ -21,6 +21,8 @@ export const listings = pgTable(
     description: text().notNull().default(""),
     imageKey: text("image_key"),
     imageType: text("image_type"),
+    previewKey: text("preview_key"),
+    previewType: text("preview_type"),
     category: text().notNull().default("Service"),
     priceCents: integer("price_cents").notNull(),
     currency: text().notNull().default("USD"),

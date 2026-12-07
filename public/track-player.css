@@ -11,10 +11,11 @@
 
 .track-post .btn { flex: 0 0 auto; min-height: 44px; }
 .track-post strong, .track-dock-copy > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.listing-preview-remove { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; }
 
 .track-dock {
   position: fixed;
-  z-index: 4;
+  z-index: 6;
   inset: auto 0 calc(12px + env(safe-area-inset-bottom)) 0;
   width: min(800px, calc(100% - 24px));
   margin-inline: auto;
@@ -43,13 +44,14 @@
 #trackStatus { grid-column: 1 / -1; margin: 0; color: #e0cee8; font-size: 12px; }
 #trackStatus:empty { height: 0; margin-top: -6px; }
 
-body.has-track-player .shell { padding-bottom: calc(128px + env(safe-area-inset-bottom)); }
-body.has-track-player .toast { bottom: calc(128px + env(safe-area-inset-bottom)); }
+body.has-track-player { --track-clearance: calc(128px + env(safe-area-inset-bottom)); }
+body.has-track-player .shell, body.has-track-player #cmodal { padding-bottom: var(--track-clearance); }
+body.has-track-player #cmodal .modal-box { max-height: calc(100dvh - 18px - var(--track-clearance)); }
+body.has-track-player .toast { bottom: var(--track-clearance); }
 
 @media (max-width: 540px) {
   .track-dock { grid-template-columns: minmax(0, 1fr) auto; }
   .track-close { grid-area: 1 / 2; }
   #trackAudio { grid-column: 1 / -1; }
-  body.has-track-player .shell { padding-bottom: calc(168px + env(safe-area-inset-bottom)); }
-  body.has-track-player .toast { bottom: calc(168px + env(safe-area-inset-bottom)); }
+  body.has-track-player { --track-clearance: calc(168px + env(safe-area-inset-bottom)); }
 }

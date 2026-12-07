@@ -101,6 +101,7 @@ function publicListing(row: { listing: typeof listings.$inferSelect; seller: { d
     title: l.title,
     description: l.description,
     imageUrl: l.imageKey ? `/api/listings/${l.id}/image?v=${encodeURIComponent(l.imageKey.slice(l.imageKey.lastIndexOf("/") + 1))}` : null,
+    previewUrl: l.previewKey ? `/api/listings/${l.id}/preview/${l.previewKey}` : null,
     category: l.category,
     priceCents: l.priceCents,
     currency: l.currency,
@@ -121,8 +122,10 @@ function centsFromValue(value: string | undefined) {
 
 
 const postMedia = getStore("nexus-community-media");
+const listingPreviews = getStore({ name: "nexus-marketplace-previews", consistency: "strong" });
 const MAX_POST_UPLOAD = 100 * 1024 * 1024;
 const MAX_COVER_IMAGE = 12 * 1024 * 1024;
+const MAX_LISTING_PREVIEW = 10 * 1024 * 1024;
 
 function publicPost(p: typeof posts.$inferSelect) {
   return { id: p.id, authorId: p.authorId, authorName: p.authorName, authorRole: p.authorRole,
@@ -159,6 +162,39 @@ async function listingImage(id: number) {
   const [item] = await db.select().from(listings).where(eq(listings.id, id));
   return coverImageResponse(item?.imageKey ?? null, item?.imageType ?? null);
 }
+
+async function saveListingPreview(file: File) {
+  if (file.size > MAX_LISTING_PREVIEW) throw new HttpError(413, "Audio previews must be 10 MB or smaller.");
+  const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const signature = new TextDecoder().decode(header);
+  const isWav = signature.startsWith("RIFF") && String.fromCharCode(...header.slice(8, 12)) === "WAVE";
+  const isMp3 = header.length >= 4 && (signature.startsWith("ID3") || (
+    header[0] === 0xff && (header[1] & 0xe6) === 0xe2 && (header[1] & 0x18) !== 0x08 && (header[2] & 0x0c) !== 0x0c
+  ));
+  if (!isWav && !isMp3) throw new HttpError(415, "Choose an MP3 or WAV file for the audio preview.");
+  const previewKey = crypto.randomUUID();
+  await listingPreviews.set(previewKey, file);
+  return { previewKey, previewType: isWav ? "audio/wav" : "audio/mpeg" };
+}
+
+async function discardListingPreview(key?: string | null) {
+  if (key) await listingPreviews.delete(key).catch(() => {});
+}
+
+async function listingPreviewResponse(req: Request, id: number, key: string) {
+  const [item] = await db.select({ type: listings.previewType }).from(listings)
+    .where(and(eq(listings.id, id), eq(listings.active, true), eq(listings.previewKey, key)));
+  if (!item?.type) throw new HttpError(404, "Audio preview not found.");
+  const blob = await listingPreviews.get(key, { type: "blob" });
+  if (!blob) throw new HttpError(404, "Audio preview not found.");
+  return audioResponse(req, blob, {
+    "Content-Type": item.type,
+    "Content-Disposition": "inline",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+}
+
 async function vaultImage(id: number) {
   const [item] = await db.select().from(vipItems).where(eq(vipItems.id, id));
   return coverImageResponse(item?.imageKey ?? null, item?.imageType ?? null);
@@ -389,19 +425,27 @@ async function createListing(req: Request) {
     throw new HttpError(422, "Set a price between $1 and $10,000.");
   }
   const image = form?.get("image");
-  const imageData = image instanceof File && image.size ? await saveCoverImage(image, `listings/${user.id}`) : null;
-  const [listing] = await db
-    .insert(listings)
-    .values({ sellerId: user.id, title, description, category, priceCents, currency: "USD", imageKey: imageData?.key ?? null, imageType: imageData?.type ?? null })
-    .returning();
-  return publicListing({ listing, seller });
+  const preview = form?.get("preview");
+  const previewData = preview instanceof File && preview.size ? await saveListingPreview(preview) : null;
+  try {
+    const imageData = image instanceof File && image.size ? await saveCoverImage(image, `listings/${user.id}`) : null;
+    const [listing] = await db
+      .insert(listings)
+      .values({ sellerId: user.id, title, description, category, priceCents, currency: "USD", imageKey: imageData?.key ?? null, imageType: imageData?.type ?? null, ...previewData })
+      .returning();
+    return publicListing({ listing, seller });
+  } catch (err) {
+    await discardListingPreview(previewData?.previewKey);
+    throw err;
+  }
 }
 
 async function updateListing(req: Request, id: number) {
   const user = await requireUser(req);
   const ownedListing = and(eq(listings.id, id), eq(listings.sellerId, user.id), eq(listings.active, true));
-  const [current] = await db.select({ id: listings.id }).from(listings).where(ownedListing);
-  if (!current) throw new HttpError(404, "Listing not found.");
+  const [current] = await db.select({ previewKey: listings.previewKey }).from(listings).where(ownedListing);
+  const seller = current && await getSeller(user.id);
+  if (!current || !seller) throw new HttpError(404, "Listing not found.");
   const isMultipart = (req.headers.get("content-type") || "").includes("multipart/form-data");
   const form = isMultipart ? await req.formData() : null;
   const body = form ? Object.fromEntries(form.entries()) : await readJson(req);
@@ -412,14 +456,23 @@ async function updateListing(req: Request, id: number) {
   if (title.length < 3) throw new HttpError(422, "Give your listing a title.");
   if (!Number.isInteger(priceCents) || priceCents < 100 || priceCents > 1_000_000) throw new HttpError(422, "Set a price between $1 and $10,000.");
   const image = form?.get("image");
-  const imageData = image instanceof File && image.size ? await saveCoverImage(image, `listings/${user.id}`) : null;
-  const [updated] = await db.update(listings).set({
-    title, description, category, priceCents,
-    ...(imageData ? { imageKey: imageData.key, imageType: imageData.type } : {}),
-  }).where(ownedListing).returning();
-  const seller = await getSeller(user.id);
-  if (!updated || !seller) throw new HttpError(404, "Listing not found.");
-  return publicListing({ listing: updated, seller });
+  const preview = form?.get("preview");
+  const previewData = preview instanceof File && preview.size ? await saveListingPreview(preview) : null;
+  const previewUpdate = previewData ?? (body.removePreview === "on" ? { previewKey: null, previewType: null } : null);
+  try {
+    const imageData = image instanceof File && image.size ? await saveCoverImage(image, `listings/${user.id}`) : null;
+    const [updated] = await db.update(listings).set({
+      title, description, category, priceCents,
+      ...(imageData ? { imageKey: imageData.key, imageType: imageData.type } : {}),
+      ...previewUpdate,
+    }).where(ownedListing).returning();
+    if (!updated) throw new HttpError(404, "Listing not found.");
+    if (previewUpdate) await discardListingPreview(current.previewKey);
+    return publicListing({ listing: updated, seller });
+  } catch (err) {
+    await discardListingPreview(previewData?.previewKey);
+    throw err;
+  }
 }
 
 async function removeListing(req: Request, id: number) {
@@ -428,8 +481,9 @@ async function removeListing(req: Request, id: number) {
     .update(listings)
     .set({ active: false })
     .where(and(eq(listings.id, id), eq(listings.sellerId, user.id)))
-    .returning({ id: listings.id });
+    .returning({ previewKey: listings.previewKey });
   if (!updated) throw new HttpError(404, "Listing not found.");
+  await discardListingPreview(updated.previewKey);
   return { ok: true };
 }
 
@@ -798,6 +852,10 @@ async function route(req: Request): Promise<unknown> {
   if (path === "/api/seller" && method === "PUT") return saveSeller(req);
   const listingImageMatch = path.match(/^\/api\/listings\/(\d+)\/image$/);
   if (listingImageMatch && method === "GET") return listingImage(Number(listingImageMatch[1]));
+  const listingPreviewMatch = path.match(/^\/api\/listings\/([1-9]\d{0,9})\/preview\/([\da-f-]{36})$/);
+  if (listingPreviewMatch && method === "GET" && Number(listingPreviewMatch[1]) <= 2_147_483_647) {
+    return listingPreviewResponse(req, Number(listingPreviewMatch[1]), listingPreviewMatch[2]);
+  }
   if (path === "/api/listings" && method === "GET") return listListings(req);
   if (path === "/api/listings" && method === "POST") return createListing(req);
   const listingEditMatch = path.match(/^\/api\/listings\/(\d+)$/);

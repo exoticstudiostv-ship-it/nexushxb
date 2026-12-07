@@ -43,12 +43,14 @@ let listingScope = "all";
 let listingRequest = 0;
 let creatorSearchRequest = 0;
 let friendsRequest = 0;
+const refreshTrackButtons = setupTrackPlayer($("trackPlayer"));
 
 function openC(title, html) {
   $("cTitle").textContent = title;
   $("cBody").innerHTML = html;
   $("cmodal").classList.add("show");
   $("cBody").querySelector("input:not([type=hidden]),textarea,select")?.focus();
+  refreshTrackButtons();
 }
 function closeC() {
   $("cmodal").classList.remove("show");
@@ -423,7 +425,7 @@ async function openCreatorProfile(id) {
       : friendship?.status === "outgoing" ? '<span class="pill">Request sent</span>'
       : friendship?.status === "incoming" ? '<button class="btn ghost" id="reviewFriend">Review request</button>'
       : '<button class="btn ghost" id="addFriend">＋ Add friend</button>';
-    const items = listings.map((listing) => `<div class="market-item"><div class="meta"><strong>${esc(listing.title)}</strong><p>${esc(listing.category)}</p><b>${money(listing.priceCents, listing.currency)}</b></div><button class="btn small" data-profile-listing="${listing.id}">${own ? "Edit listing" : "Purchase now"}</button></div>`).join("");
+    const items = listings.map((listing) => `<div class="market-item"><div class="meta"><strong>${esc(listing.title)}</strong><p>${esc(listing.category)}</p><b>${money(listing.priceCents, listing.currency)}</b></div><div class="item-actions">${listingPreviewButton(listing)}<button class="btn small" data-profile-listing="${listing.id}">${own ? "Edit listing" : "Purchase now"}</button></div></div>`).join("");
     openC(profile.displayName, `<div class="post-head"><div class="avatar">${esc(profile.displayName.slice(0, 2).toUpperCase())}</div><div class="meta"><strong>${esc(profile.displayName)}</strong><small>${esc(profile.creativeRole)}</small></div></div><p>${esc(profile.bio || "No bio added yet.")}</p>${own ? "" : `<div class="creator-actions item-actions">${friendAction}<button class="btn" id="profileMessage">Message</button></div>`}<h3>Marketplace</h3>${items || '<p class="muted">No marketplace listings yet.</p>'}<div class="modal-actions"><button class="btn ghost" data-close>Close</button></div>`);
     $("cBody").querySelector("[data-close]").addEventListener("click", closeC);
     $("profileMessage")?.addEventListener("click", () => openConversation(id));
@@ -543,6 +545,14 @@ async function loadMessages(){const panel=$('messagesPanel');if(!panel)return;if
 
 // ---------- marketplace ----------
 
+function trackPlayButton(source, title, artist, preview = false) {
+  return `<button class="btn${preview ? " small ghost" : ""}" type="button" data-play-track="${esc(source)}" data-track-title="${esc(title)}" data-track-artist="${esc(artist)}"${preview ? ' data-track-preview' : ''} aria-label="Play ${preview ? "preview of " : ""}${esc(title)}">${preview ? "Play preview" : "Play"}</button>`;
+}
+
+function listingPreviewButton(listing) {
+  return listing.previewUrl ? trackPlayButton(listing.previewUrl, listing.title, listing.sellerName, true) : "";
+}
+
 async function refreshAccount() {
   try {
     const me = await api("/api/me");
@@ -601,26 +611,27 @@ function renderListings() {
   } else {
     list.innerHTML = listingsCache
       .map(
-        (l) => `<div class="market-item">${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px">` : `<div class="market-thumb">${CATEGORY_ICONS[l.category] || "✧"}</div>`}<div class="meta"><strong>${esc(l.title)}</strong><p>${esc(l.category)} · ${esc(l.sellerName)}</p><b>${money(l.priceCents, l.currency)}</b></div><div class="item-actions"><button class="btn small ghost" onclick="shareNexusItem('listing',${l.id})">↗ Share</button>${currentUser?.id === l.sellerId ? `<button class="btn small ghost" data-view="${l.id}">View</button><button class="btn small" data-edit-listing="${l.id}">Edit listing</button>` : `<button class="btn small" data-view="${l.id}">Purchase now</button>`}</div></div>`,
+        (l) => `<div class="market-item">${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px">` : `<div class="market-thumb">${CATEGORY_ICONS[l.category] || "✧"}</div>`}<div class="meta"><strong>${esc(l.title)}</strong><p>${esc(l.category)} · ${esc(l.sellerName)}</p><b>${money(l.priceCents, l.currency)}</b></div><div class="item-actions">${listingPreviewButton(l)}<button class="btn small ghost" onclick="shareNexusItem('listing',${l.id})">↗ Share</button>${currentUser?.id === l.sellerId ? `<button class="btn small ghost" data-view="${l.id}">View</button><button class="btn small" data-edit-listing="${l.id}">Edit listing</button>` : `<button class="btn small" data-view="${l.id}">Purchase now</button>`}</div></div>`,
       )
       .join("");
   }
   list.querySelectorAll("[data-edit-listing]").forEach((b) => b.addEventListener("click", () => openListingForm(listingsCache.find((l) => l.id === Number(b.dataset.editListing)))));
   list.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => openListing(Number(b.dataset.view))));
   list.querySelector("[data-new-listing]")?.addEventListener("click", () => openListingForm());
+  refreshTrackButtons();
 }
 
 function openListing(id, l = listingsCache.find((item) => item.id === id)) {
   if (!l) return;
   const own = currentUser && currentUser.id === l.sellerId;
   const action = own
-    ? `<div class="item-actions" style="justify-content:flex-start"><button class="btn" id="editListingDetail">✎ Edit your listing</button><button class="btn ghost" id="removeListingDetail">Remove</button></div><p class="form-note" style="margin-top:10px">You can change the title, price, image and description any time.</p>`
+    ? `<div class="item-actions" style="justify-content:flex-start"><button class="btn" id="editListingDetail">✎ Edit your listing</button><button class="btn ghost" id="removeListingDetail">Remove</button></div><p class="form-note" style="margin-top:10px">You can update your listing details and preview any time.</p>`
     : paypalReady
       ? `<button class="pp-btn" id="buyBtn">Purchase now</button><p class="form-note center" style="margin-top:10px">Pay ${esc(l.sellerName)} directly through PayPal.</p>`
       : `<button class="pp-btn" disabled>Purchase now</button><p class="form-note center" style="margin-top:10px">Checkout isn't connected yet. Check back soon.</p>`;
   openC(
     l.title,
-    `${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:100%;max-height:300px;object-fit:contain;border-radius:12px;margin-bottom:14px">` : ""}<div class="detail-meta"><span class="pill">${esc(l.category)}</span><span class="pill">by ${esc(l.sellerName)}</span></div><div class="price-lg">${money(l.priceCents, l.currency)}</div>${l.description ? `<p style="white-space:pre-line;color:#dddbe7">${esc(l.description)}</p>` : ""}<p class="form-err" role="alert"></p>${action}`,
+    `${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:100%;max-height:300px;object-fit:contain;border-radius:12px;margin-bottom:14px">` : ""}<div class="detail-meta"><span class="pill">${esc(l.category)}</span><span class="pill">by ${esc(l.sellerName)}</span></div><div class="price-lg">${money(l.priceCents, l.currency)}</div>${l.description ? `<p style="white-space:pre-line;color:#dddbe7">${esc(l.description)}</p>` : ""}${l.previewUrl ? `<div class="track-post">${listingPreviewButton(l)}<strong>Listen before you buy</strong></div>` : ""}<p class="form-err" role="alert"></p>${action}`,
   );
   $("editListingDetail")?.addEventListener("click", () => openListingForm(l));
   $("removeListingDetail")?.addEventListener("click", async (e) => {
@@ -669,6 +680,9 @@ function openListingForm(existing = null) {
       <label class="field">Description<textarea name="description" maxlength="1000" placeholder="What buyers get, turnaround time, how you'll deliver…">${esc(existing?.description || "")}</textarea></label>
       ${existing?.imageUrl ? `<img src="${esc(existing.imageUrl)}" alt="Current listing image" style="width:100px;height:100px;object-fit:cover;border-radius:10px;margin:6px 0">` : ""}
       <label class="field">Listing image<input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><p class="form-note">${existing ? "Choose a new image only if you want to replace the current one." : "Add a cover image for your listing (optional)."} JPG, PNG, WEBP or GIF; max 12 MB.</p>
+      <label class="field">${existing?.previewUrl ? "Replace audio preview" : "Audio preview (optional)"}<input name="preview" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" aria-describedby="listingPreviewNote"></label>
+      <p class="form-note" id="listingPreviewNote">Upload a short MP3 or WAV clip, up to 10 MB. Anyone can play it before buying, so upload a sample rather than your full track.</p>
+      ${existing?.previewUrl ? '<label class="listing-preview-remove"><input name="removePreview" type="checkbox"> Remove current preview</label>' : ""}
       <p class="form-err" role="alert"></p>
       <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn">${existing ? "Save changes" : "Publish listing"}</button></div>
     </form>`,
@@ -681,12 +695,11 @@ function openListingForm(existing = null) {
     setBusy(form, true, existing ? "Saving…" : "Publishing…");
     try {
       const data = new FormData(form);
-      const image = data.get("image");
-      let body = data;
-      if (existing && !image?.size) {
-        data.delete("image");
-        body = JSON.stringify(Object.fromEntries(data));
-      }
+      const preview = data.get("preview");
+      if (preview?.size > 10 * 1024 * 1024) return setError(form, "Audio previews must be 10 MB or smaller.");
+      if (preview?.size) data.delete("removePreview");
+      for (const field of ["image", "preview"]) if (!data.get(field)?.size) data.delete(field);
+      const body = data.has("image") || data.has("preview") ? data : JSON.stringify(Object.fromEntries(data));
       await api(existing ? `/api/listings/${existing.id}` : "/api/listings", { method: existing ? "PUT" : "POST", body });
       closeC();
       notify(existing ? "Your listing was updated." : "Your listing is live.");
@@ -1062,8 +1075,6 @@ async function openSharedNexusItem(){
 async function shareNexusItem(type,id){const u=new URL(location.origin+location.pathname);u.searchParams.set('nexus',type);u.searchParams.set('id',String(id));const link=u.toString();if(navigator.share){try{await navigator.share({title:'NEXUS',url:link});return;}catch(e){if(e&&e.name==='AbortError')return;}}try{await navigator.clipboard.writeText(link);notify('Share link copied to clipboard.');}catch(e){window.prompt('Copy your NEXUS share link:',link);}}
 
 // ---------- persistent community posts ----------
-const refreshTrackButtons = setupTrackPlayer($("trackPlayer"));
-
 function postMarkup(p) {
   const initialsText = String(p.authorName || "Creator").split(/\s+/).map(x => x[0]).join("").slice(0,2).toUpperCase();
   let media = "";
@@ -1071,7 +1082,7 @@ function postMarkup(p) {
   else if (p.mediaUrl && p.mediaType?.startsWith("video/")) media = `<video controls playsinline preload="metadata" src="${esc(p.mediaUrl)}" style="width:100%;max-height:520px;border-radius:12px;margin:8px 0;background:#090910"></video>`;
   else if (p.mediaUrl && p.mediaType?.startsWith("audio/")) {
     const title = String(p.mediaName || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim() || "Audio track";
-    media = `<div class="track-post"><button class="btn" type="button" data-play-track="${esc(p.mediaUrl)}" data-track-title="${esc(title)}" data-track-artist="${esc(p.authorName || "Creator")}" aria-label="Play ${esc(title)}">Play</button><strong>${esc(title)}</strong></div>`;
+    media = `<div class="track-post">${trackPlayButton(p.mediaUrl, title, p.authorName || "Creator")}<strong>${esc(title)}</strong></div>`;
   }
   const when = p.createdAt ? new Date(p.createdAt).toLocaleString() : "Just now";
   return `<article class="post" data-post-id="${p.id}"><div class="post-head"><div class="avatar">${esc(initialsText)}</div><div class="meta"><strong>${esc(p.authorName)} <span class="tag">${esc(p.authorRole || "Creator")}</span></strong><small>${esc(when)}</small></div><button class="btn small ghost" onclick="shareNexusItem('post',${p.id})">↗ Share</button></div>${p.caption ? `<p style="white-space:pre-wrap">${esc(p.caption)}</p>` : ""}${media}</article>`;
