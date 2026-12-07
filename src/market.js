@@ -11,6 +11,7 @@ import {
   signup,
   updateUser,
 } from "@netlify/identity";
+import { setupTrackPlayer } from "./track-player.js";
 
 // ---------- helpers ----------
 
@@ -1061,12 +1062,17 @@ async function openSharedNexusItem(){
 async function shareNexusItem(type,id){const u=new URL(location.origin+location.pathname);u.searchParams.set('nexus',type);u.searchParams.set('id',String(id));const link=u.toString();if(navigator.share){try{await navigator.share({title:'NEXUS',url:link});return;}catch(e){if(e&&e.name==='AbortError')return;}}try{await navigator.clipboard.writeText(link);notify('Share link copied to clipboard.');}catch(e){window.prompt('Copy your NEXUS share link:',link);}}
 
 // ---------- persistent community posts ----------
+const refreshTrackButtons = setupTrackPlayer($("trackPlayer"));
+
 function postMarkup(p) {
   const initialsText = String(p.authorName || "Creator").split(/\s+/).map(x => x[0]).join("").slice(0,2).toUpperCase();
   let media = "";
   if (p.mediaUrl && p.mediaType?.startsWith("image/")) media = `<img src="${esc(p.mediaUrl)}" alt="" style="width:100%;max-height:520px;object-fit:contain;border-radius:12px;margin:8px 0;background:#090910">`;
   else if (p.mediaUrl && p.mediaType?.startsWith("video/")) media = `<video controls playsinline preload="metadata" src="${esc(p.mediaUrl)}" style="width:100%;max-height:520px;border-radius:12px;margin:8px 0;background:#090910"></video>`;
-  else if (p.mediaUrl && p.mediaType?.startsWith("audio/")) media = `<audio controls preload="metadata" src="${esc(p.mediaUrl)}" style="width:100%;margin:12px 0"></audio>`;
+  else if (p.mediaUrl && p.mediaType?.startsWith("audio/")) {
+    const title = String(p.mediaName || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim() || "Audio track";
+    media = `<div class="track-post"><button class="btn" type="button" data-play-track="${esc(p.mediaUrl)}" data-track-title="${esc(title)}" data-track-artist="${esc(p.authorName || "Creator")}" aria-label="Play ${esc(title)}">Play</button><strong>${esc(title)}</strong></div>`;
+  }
   const when = p.createdAt ? new Date(p.createdAt).toLocaleString() : "Just now";
   return `<article class="post" data-post-id="${p.id}"><div class="post-head"><div class="avatar">${esc(initialsText)}</div><div class="meta"><strong>${esc(p.authorName)} <span class="tag">${esc(p.authorRole || "Creator")}</span></strong><small>${esc(when)}</small></div><button class="btn small ghost" onclick="shareNexusItem('post',${p.id})">↗ Share</button></div>${p.caption ? `<p style="white-space:pre-wrap">${esc(p.caption)}</p>` : ""}${media}</article>`;
 }
@@ -1076,6 +1082,7 @@ async function loadPosts() {
   try {
     const posts = await api("/api/posts");
     feed.innerHTML = posts.length ? posts.map(postMarkup).join("") : '<div class="panel" style="padding:20px;text-align:center"><p class="muted">No community posts yet. Be the first to share something.</p></div>';
+    refreshTrackButtons();
   } catch {
     feed.innerHTML = '<div class="panel" style="padding:20px"><p class="muted">Community posts could not be loaded. <button type="button" class="linkish" data-retry-posts>Try again</button></p></div>';
     feed.querySelector("[data-retry-posts]").addEventListener("click", loadPosts);
@@ -1089,6 +1096,7 @@ async function loadMyPosts() {
   try {
     const posts = await api("/api/posts?mine=1");
     target.innerHTML = `<div class="section-head"><h2>Your posts</h2><button class="btn small" onclick="openPostComposer()">＋ New post</button></div>${posts.length ? posts.map(postMarkup).join("") : '<p class="muted">Your posts will appear here and in the community feed.</p>'}`;
+    refreshTrackButtons();
   } catch (err) { target.innerHTML = '<p class="muted">Your posts could not be loaded.</p>'; }
 }
 function openPostComposer() {

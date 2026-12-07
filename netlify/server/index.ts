@@ -5,6 +5,7 @@ import { addMissingCreatorProfiles, creatorProfileFields } from "../../db/creato
 import { db } from "../../db/index.js";
 import { creatorProfiles, directMessages, friendships, listings, orders, posts, sellers, vipItems, vipPurchases } from "../../db/schema.js";
 import { PayPalError, captureOrder, createOrder, isPayPalConfigured, type PayPalOrder } from "../../lib/paypal.js";
+import { audioResponse } from "./audio-response.js";
 
 export const config: Config = { path: "/api/*" };
 
@@ -193,17 +194,18 @@ async function createPost(req: Request) {
   }
 }
 
-async function postMediaResponse(id: number) {
+async function postMediaResponse(req: Request, id: number) {
   const [post] = await db.select().from(posts).where(eq(posts.id, id));
   if (!post?.mediaKey || !post.mediaType) throw new HttpError(404, "Media not found.");
   const blob = await postMedia.get(post.mediaKey, { type: "blob" });
   if (!blob) throw new HttpError(404, "Media not found.");
-  return new Response(blob, { headers: {
+  const headers = {
     "Content-Type": post.mediaType,
-    "Content-Disposition": `inline; filename="${(post.mediaName || "upload").replace(/["\\\\\r\n]/g, "_")}"`,
+    "Content-Disposition": `inline; filename="${(post.mediaName || "upload").replace(/[^ -~]|["\\]/g, "_")}"`,
     "Cache-Control": "public, max-age=3600",
     "X-Content-Type-Options": "nosniff",
-  }});
+  };
+  return post.mediaType.startsWith("audio/") ? audioResponse(req, blob, headers) : new Response(blob, { headers });
 }
 
 
@@ -776,7 +778,7 @@ async function route(req: Request): Promise<unknown> {
   if (path === "/api/posts" && method === "GET") return listPosts(req);
   if (path === "/api/posts" && method === "POST") return createPost(req);
   const postMediaMatch = path.match(/^\/api\/posts\/(\d+)\/media$/);
-  if (postMediaMatch && method === "GET") return postMediaResponse(Number(postMediaMatch[1]));
+  if (postMediaMatch && method === "GET") return postMediaResponse(req, Number(postMediaMatch[1]));
 
   if (path === "/api/me" && method === "GET") return me(req);
   if (path === "/api/profile" && method === "PUT") return updateCreatorProfile(req);
