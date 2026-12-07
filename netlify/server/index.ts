@@ -3,7 +3,7 @@ import { getStore } from "@netlify/blobs";
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { addMissingCreatorProfiles, creatorProfileFields } from "../../db/creator-directory.js";
 import { db } from "../../db/index.js";
-import { creatorProfiles, directMessages, listings, orders, posts, sellers, vipItems, vipPurchases } from "../../db/schema.js";
+import { creatorProfiles, directMessages, friendships, listings, orders, posts, sellers, vipItems, vipPurchases } from "../../db/schema.js";
 import { PayPalError, captureOrder, createOrder, isPayPalConfigured, type PayPalOrder } from "../../lib/paypal.js";
 
 export const config: Config = { path: "/api/*" };
@@ -266,7 +266,141 @@ async function sendDirectMessage(req: Request) {
   return saved;
 }
 
+
+// ---------- friends ----------
+
+type FriendRow = typeof friendships.$inferSelect;
+
+async function profilesForIds(ids: string[]) {
+  const unique = [...new Set(ids)].filter(Boolean);
+  if (!unique.length) return new Map<string, { userId: string; displayName: string; creativeRole: string; bio: string }>();
+  const rows = await db.select(creatorProfileColumns).from(creatorProfiles).where(inArray(creatorProfiles.userId, unique));
+  return new Map(rows.map((row) => [row.userId, row]));
+}
+
+function friendPerson(
+  id: string,
+  profiles: Map<string, { userId: string; displayName: string; creativeRole: string; bio: string }>,
+  since: Date | null,
+) {
+  const profile = profiles.get(id);
+  return {
+    userId: id,
+    displayName: profile?.displayName || "Nexus member",
+    creativeRole: profile?.creativeRole || "Creator",
+    bio: profile?.bio || "",
+    since,
+  };
+}
+
+const otherSide = (row: FriendRow, userId: string) => (row.requesterId === userId ? row.addresseeId : row.requesterId);
+
+async function listFriends(req: Request) {
+  const user = await requireUser(req);
+  const rows = await db
+    .select()
+    .from(friendships)
+    .where(or(eq(friendships.requesterId, user.id), eq(friendships.addresseeId, user.id)))
+    .orderBy(desc(friendships.createdAt))
+    .limit(500);
+  const profiles = await profilesForIds(rows.map((row) => otherSide(row, user.id)));
+  const accepted = rows.filter((row) => row.status === "accepted");
+  const incoming = rows.filter((row) => row.status === "pending" && row.addresseeId === user.id);
+  const outgoing = rows.filter((row) => row.status === "pending" && row.requesterId === user.id);
+  return {
+    friends: accepted.map((row) => ({
+      ...friendPerson(otherSide(row, user.id), profiles, row.respondedAt ?? row.createdAt),
+      friendSince: row.respondedAt ?? row.createdAt,
+    })),
+    incoming: incoming.map((row) => ({ ...friendPerson(row.requesterId, profiles, row.createdAt), requestedAt: row.createdAt })),
+    outgoing: outgoing.map((row) => ({ ...friendPerson(row.addresseeId, profiles, row.createdAt), requestedAt: row.createdAt })),
+  };
+}
+
+async function requestFriend(req: Request) {
+  const user = await requireUser(req);
+  const body = await readJson(req);
+  const targetId = str(body.userId, 200);
+  if (!targetId) throw new HttpError(422, "Choose a member to add as a friend.");
+  if (targetId === user.id) throw new HttpError(422, "You can't add yourself as a friend.");
+
+  const [target] = await db
+    .select({ userId: creatorProfiles.userId })
+    .from(creatorProfiles)
+    .where(eq(creatorProfiles.userId, targetId))
+    .limit(1);
+  if (!target) throw new HttpError(404, "We couldn't find that member.");
+
+  const [existing] = await db
+    .select()
+    .from(friendships)
+    .where(
+      or(
+        and(eq(friendships.requesterId, user.id), eq(friendships.addresseeId, targetId)),
+        and(eq(friendships.requesterId, targetId), eq(friendships.addresseeId, user.id)),
+      ),
+    )
+    .limit(1);
+
+  if (existing) {
+    if (existing.status === "accepted") return { status: "friends" };
+    if (existing.requesterId === user.id) return { status: "pending" };
+    // They already asked us — accept instead of creating a second row.
+    await db.update(friendships).set({ status: "accepted", respondedAt: new Date() }).where(eq(friendships.id, existing.id));
+    return { status: "friends" };
+  }
+
+  await db.insert(friendships).values({ requesterId: user.id, addresseeId: targetId }).onConflictDoNothing();
+  return { status: "pending" };
+}
+
+async function respondToFriendRequest(req: Request) {
+  const user = await requireUser(req);
+  const body = await readJson(req);
+  const requesterId = str(body.userId, 200);
+  const action = str(body.action, 20).toLowerCase();
+  if (!requesterId) throw new HttpError(422, "Choose a friend request to answer.");
+  if (action !== "accept" && action !== "decline") throw new HttpError(422, "Accept or decline the request.");
+
+  const [request] = await db
+    .select()
+    .from(friendships)
+    .where(
+      and(
+        eq(friendships.requesterId, requesterId),
+        eq(friendships.addresseeId, user.id),
+        eq(friendships.status, "pending"),
+      ),
+    )
+    .limit(1);
+  if (!request) throw new HttpError(404, "That friend request is no longer waiting.");
+
+  if (action === "accept") {
+    await db.update(friendships).set({ status: "accepted", respondedAt: new Date() }).where(eq(friendships.id, request.id));
+    return { status: "friends" };
+  }
+  await db.delete(friendships).where(eq(friendships.id, request.id));
+  return { status: "declined" };
+}
+
+async function removeFriend(req: Request, otherId: string) {
+  const user = await requireUser(req);
+  if (!otherId || otherId === user.id) throw new HttpError(422, "Choose a friend to remove.");
+  const removed = await db
+    .delete(friendships)
+    .where(
+      or(
+        and(eq(friendships.requesterId, user.id), eq(friendships.addresseeId, otherId)),
+        and(eq(friendships.requesterId, otherId), eq(friendships.addresseeId, user.id)),
+      ),
+    )
+    .returning({ id: friendships.id });
+  if (!removed.length) throw new HttpError(404, "That friendship wasn't found.");
+  return { ok: true };
+}
+
 // ---------- route handlers ----------
+
 
 async function me(req: Request) {
   const user = await getAuthUser(req);
@@ -305,12 +439,23 @@ async function listListings() {
 
 async function createListing(req: Request) {
   const user = await requireUser(req);
-  const seller = await getSeller(user.id);
-  if (!seller) throw new HttpError(409, "Set up your PayPal payout email before listing.");
 
   const isMultipart = (req.headers.get("content-type") || "").includes("multipart/form-data");
   const form = isMultipart ? await req.formData() : null;
   const body = form ? Object.fromEntries(form.entries()) : await readJson(req);
+  // Every member can sell: the first listing also sets up their PayPal payout details.
+  let seller = await getSeller(user.id);
+  if (!seller) {
+    const displayName = str(body.shopName, 60) || str(user.name, 60) || user.email.split("@")[0];
+    const paypalEmail = str(body.paypalEmail, 254).toLowerCase() || user.email.toLowerCase();
+    if (displayName.length < 2) throw new HttpError(422, "Add the shop name buyers will see.");
+    if (!EMAIL_RE.test(paypalEmail)) throw new HttpError(422, "Add the email address of your PayPal account so buyers can pay you.");
+    [seller] = await db
+      .insert(sellers)
+      .values({ userId: user.id, displayName, paypalEmail })
+      .onConflictDoUpdate({ target: sellers.userId, set: { displayName, paypalEmail, updatedAt: new Date() } })
+      .returning();
+  }
   const title = str(body.title, 100);
   const description = str(body.description, 1000);
   const category = CATEGORIES.includes(str(body.category, 40)) ? str(body.category, 40) : "Service";
@@ -716,6 +861,11 @@ async function route(req: Request): Promise<unknown> {
   if (creatorMatch && method === "GET") return creatorProfile(decodeURIComponent(creatorMatch[1]));
   if (path === "/api/messages" && method === "GET") return listDirectMessages(req);
   if (path === "/api/messages" && method === "POST") return sendDirectMessage(req);
+  if (path === "/api/friends" && method === "GET") return listFriends(req);
+  if (path === "/api/friends" && method === "POST") return requestFriend(req);
+  if (path === "/api/friends/respond" && method === "POST") return respondToFriendRequest(req);
+  const friendMatch = path.match(/^\/api\/friends\/([^/]+)$/);
+  if (friendMatch && method === "DELETE") return removeFriend(req, decodeURIComponent(friendMatch[1]));
   if (path === "/api/seller" && method === "PUT") return saveSeller(req);
   const listingImageMatch = path.match(/^\/api\/listings\/(\d+)\/image$/);
   if (listingImageMatch && method === "GET") return listingImage(Number(listingImageMatch[1]));

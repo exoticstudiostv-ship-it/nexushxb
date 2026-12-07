@@ -319,6 +319,7 @@ async function doLogout() {
   renderAccount();
   renderShop(null);
   renderListings();
+  loadFriends();
   searchCreators();
   loadVip();
   notify("You're logged out.");
@@ -357,6 +358,148 @@ function renderAccount() {
 }
 
 
+// ---------- friends ----------
+
+let friendsData = { friends: [], incoming: [], outgoing: [] };
+let friendIds = new Set();
+let friendOutgoing = new Set();
+let friendIncoming = new Set();
+let friendPanelState = "idle";
+
+function friendButtonHtml(id) {
+  if (!currentUser || !id || currentUser.id === id) return "";
+  if (friendIds.has(id)) return '<span class="pill" title="You are friends">✓ Friends</span>';
+  if (friendOutgoing.has(id)) return `<button class="btn small ghost" data-cancel-friend="${esc(id)}" title="Cancel friend request">Request sent</button>`;
+  if (friendIncoming.has(id)) return `<button class="btn small" data-accept-friend="${esc(id)}">Accept friend</button>`;
+  return `<button class="btn small" data-add-friend="${esc(id)}">＋ Add friend</button>`;
+}
+
+function renderFriendsBadge() {
+  const badge = $("friendsBadge");
+  if (!badge) return;
+  const count = currentUser ? friendsData.incoming.length : 0;
+  badge.hidden = count < 1;
+  badge.textContent = count > 9 ? "9+" : String(count || "");
+  badge.setAttribute("aria-label", count ? `${count} friend request${count === 1 ? "" : "s"} waiting` : "");
+}
+
+function friendRow(person, buttons) {
+  const name = esc(person.displayName);
+  return `<div class="market-item"><div class="avatar">${esc(person.displayName.slice(0, 2).toUpperCase())}</div><div class="meta"><strong>${name}</strong><p>${esc(person.creativeRole || "Creator")}</p></div><div class="item-actions">${buttons}</div></div>`;
+}
+
+function renderFriendsPanel() {
+  const panel = $("friendsPanel");
+  if (!panel) return;
+  if (!currentUser) {
+    panel.innerHTML = `<div class="center"><div class="big-ico">♡</div><h3>Build your creative circle</h3><p class="muted">Create a free account to add members as friends and message them in one click.</p><button class="btn" onclick="openAuth('signup')">Join Nexus</button> <button class="btn ghost" onclick="openAuth('login')">Log in</button></div>`;
+    return;
+  }
+  if (friendPanelState === "loading") {
+    panel.innerHTML = '<p class="muted" role="status">Loading your friends…</p>';
+    return;
+  }
+  if (friendPanelState === "error") {
+    panel.innerHTML = '<p class="muted">We couldn\'t load your friends right now. <button class="linkish" id="friendsRetry">Try again</button></p>';
+    $("friendsRetry")?.addEventListener("click", loadFriends);
+    return;
+  }
+
+  const requests = friendsData.incoming.length
+    ? `<h3 style="margin:2px 0 6px">Friend requests</h3>${friendsData.incoming
+        .map((p) => friendRow(p, `<button class="btn small" data-accept-friend="${esc(p.userId)}">Accept</button><button class="btn small ghost" data-decline-friend="${esc(p.userId)}">Decline</button>`))
+        .join("")}`
+    : "";
+
+  const friends = friendsData.friends.length
+    ? `<div class="section-head" style="margin-top:18px"><h2>Your friends (${friendsData.friends.length})</h2></div><div class="gridcards">${friendsData.friends
+        .map((p) => `<article class="creator-card"><div class="post-head"><div class="avatar">${esc(p.displayName.slice(0, 2).toUpperCase())}</div><div class="meta"><strong>${esc(p.displayName)}</strong><small>${esc(p.creativeRole || "Creator")}</small></div></div><p>${esc(p.bio || "Nexus member")}</p><div class="item-actions" style="justify-content:flex-start"><button class="btn small" data-profile="${esc(p.userId)}">View profile</button><button class="btn small ghost" data-message="${esc(p.userId)}">Message</button><button class="btn small ghost" data-remove-friend="${esc(p.userId)}">Remove</button></div></article>`)
+        .join("")}</div>`
+    : `<p class="muted" style="margin:14px 0">You haven't added any friends yet.</p><button class="btn small" onclick="go('discover')">Find members</button>`;
+
+  const outgoing = friendsData.outgoing.length
+    ? `<details style="margin-top:20px"><summary class="muted" style="cursor:pointer;font-size:12px">Sent requests (${friendsData.outgoing.length})</summary>${friendsData.outgoing
+        .map((p) => friendRow(p, `<span class="pill">Waiting</span> <button class="btn small ghost" data-cancel-friend="${esc(p.userId)}">Cancel</button>`))
+        .join("")}</details>`
+    : "";
+
+  panel.innerHTML = `${requests}${friends}${outgoing}`;
+  panel.querySelectorAll("[data-profile]").forEach((b) => b.addEventListener("click", () => openCreatorProfile(b.dataset.profile)));
+  panel.querySelectorAll("[data-message]").forEach((b) => b.addEventListener("click", () => openConversation(b.dataset.message)));
+}
+
+async function loadFriends() {
+  if (!currentUser) {
+    friendsData = { friends: [], incoming: [], outgoing: [] };
+    friendIds = new Set();
+    friendOutgoing = new Set();
+    friendIncoming = new Set();
+    friendPanelState = "idle";
+    renderFriendsBadge();
+    renderFriendsPanel();
+    return;
+  }
+  friendPanelState = friendsData.friends.length || friendsData.incoming.length ? "idle" : "loading";
+  renderFriendsPanel();
+  try {
+    friendsData = await api("/api/friends");
+    friendIds = new Set(friendsData.friends.map((p) => p.userId));
+    friendOutgoing = new Set(friendsData.outgoing.map((p) => p.userId));
+    friendIncoming = new Set(friendsData.incoming.map((p) => p.userId));
+    friendPanelState = "idle";
+  } catch (err) {
+    friendPanelState = "error";
+  }
+  renderFriendsBadge();
+  renderFriendsPanel();
+}
+
+async function friendAction(action, id) {
+  if (!currentUser) return openAuth("login", "Log in to manage your friends.");
+  try {
+    if (action === "add") {
+      const result = await api("/api/friends", { method: "POST", body: JSON.stringify({ userId: id }) });
+      notify(result?.status === "friends" ? "You're now friends." : "Friend request sent.");
+    } else if (action === "accept") {
+      await api("/api/friends/respond", { method: "POST", body: JSON.stringify({ userId: id, action: "accept" }) });
+      notify("Friend request accepted.");
+    } else if (action === "decline") {
+      await api("/api/friends/respond", { method: "POST", body: JSON.stringify({ userId: id, action: "decline" }) });
+      notify("Friend request declined.");
+    } else if (action === "remove") {
+      await api(`/api/friends/${encodeURIComponent(id)}`, { method: "DELETE" });
+      notify("Friend removed.");
+    } else if (action === "cancel") {
+      await api(`/api/friends/${encodeURIComponent(id)}`, { method: "DELETE" });
+      notify("Friend request cancelled.");
+    }
+    await loadFriends();
+    searchCreators();
+  } catch (err) {
+    if (err.status === 401) return openAuth("login", "Your session expired. Log in again to continue.");
+    notify(err.message);
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-add-friend],[data-accept-friend],[data-decline-friend],[data-remove-friend],[data-cancel-friend]");
+  if (!button) return;
+  const map = [
+    ["addFriend", "add"],
+    ["acceptFriend", "accept"],
+    ["declineFriend", "decline"],
+    ["removeFriend", "remove"],
+    ["cancelFriend", "cancel"],
+  ];
+  for (const [key, action] of map) {
+    if (button.dataset[key]) {
+      event.preventDefault();
+      friendAction(action, button.dataset[key]);
+      return;
+    }
+  }
+});
+
 async function searchCreators(term = $("memberQuery")?.value || "") {
   const grid = $("creatorGrid");
   if (!grid) return;
@@ -368,7 +511,7 @@ async function searchCreators(term = $("memberQuery")?.value || "") {
     if (request !== creatorSearchRequest) return;
     const cards = people.map((person) => {
       const own = person.userId === currentUser?.id;
-      return `<article class="creator-card"><div class="post-head"><div class="avatar">${esc(person.displayName.slice(0, 2).toUpperCase())}</div><div class="meta"><strong>${esc(person.displayName)}${own ? " (you)" : ""}</strong><small>${esc(person.creativeRole)}</small></div></div><p>${esc(person.bio || "Nexus member")}</p><button class="btn small" data-profile="${esc(person.userId)}">View profile</button>${own ? "" : ` <button class="btn small ghost" data-message="${esc(person.userId)}">Message</button>`}</article>`;
+      return `<article class="creator-card"><div class="post-head"><div class="avatar">${esc(person.displayName.slice(0, 2).toUpperCase())}</div><div class="meta"><strong>${esc(person.displayName)}${own ? " (you)" : ""}</strong><small>${esc(person.creativeRole)}</small></div></div><p>${esc(person.bio || "Nexus member")}</p><div class="item-actions" style="justify-content:flex-start"><button class="btn small" data-profile="${esc(person.userId)}">View profile</button>${own ? "" : ` <button class="btn small ghost" data-message="${esc(person.userId)}">Message</button> ${friendButtonHtml(person.userId)}`}</div></article>`;
     }).join("");
     grid.innerHTML = `<div class="directory-heading"><strong>${query ? "Search results" : "Recently joined members"}</strong><span class="muted">${people.length === 60 ? "Showing " : ""}${people.length} member${people.length === 1 ? "" : "s"}</span></div>${cards || `<p class="muted">${query ? "No members match that search. Try a name, creative role, or keyword." : "No members are listed yet."}</p>`}`;
     grid.querySelectorAll("[data-profile]").forEach((button) => button.addEventListener("click", () => openCreatorProfile(button.dataset.profile)));
@@ -390,7 +533,7 @@ async function openCreatorProfile(id) {
     const { profile, listings } = await api(`/api/creators/${encodeURIComponent(id)}`);
     const own = profile.userId === currentUser?.id;
     const items = listings.map((listing) => `<div class="market-item"><div class="meta"><strong>${esc(listing.title)}</strong><p>${esc(listing.category)}</p><b>${money(listing.priceCents, listing.currency)}</b></div><button class="btn small" data-profile-listing="${listing.id}">${own ? "Edit listing" : "Purchase now"}</button></div>`).join("");
-    openC(profile.displayName, `<div class="post-head"><div class="avatar">${esc(profile.displayName.slice(0, 2).toUpperCase())}</div><div class="meta"><strong>${esc(profile.displayName)}</strong><small>${esc(profile.creativeRole)}</small></div></div><p>${esc(profile.bio || "No bio added yet.")}</p><h3>Marketplace</h3>${items || '<p class="muted">No marketplace listings yet.</p>'}<div class="modal-actions"><button class="btn ghost" data-close>Close</button>${own ? "" : '<button class="btn" id="profileMessage">Message</button>'}</div>`);
+    openC(profile.displayName, `<div class="post-head"><div class="avatar">${esc(profile.displayName.slice(0, 2).toUpperCase())}</div><div class="meta"><strong>${esc(profile.displayName)}</strong><small>${esc(profile.creativeRole)}</small></div></div><p>${esc(profile.bio || "No bio added yet.")}</p><h3>Marketplace</h3>${items || '<p class="muted">No marketplace listings yet.</p>'}<div class="modal-actions"><button class="btn ghost" data-close>Close</button>${own ? "" : `${friendButtonHtml(profile.userId)} <button class="btn" id="profileMessage">Message</button>`}</div>`);
     $("cBody").querySelector("[data-close]").addEventListener("click", closeC);
     $("profileMessage")?.addEventListener("click", () => openConversation(id));
     $("cBody").querySelectorAll("[data-profile-listing]").forEach((button) => button.addEventListener("click", () => {
@@ -458,7 +601,7 @@ function openListing(id, l = listingsCache.find((item) => item.id === id)) {
   if (!l) return;
   const own = currentUser && currentUser.id === l.sellerId;
   const action = own
-    ? `<button class="btn" id="editListingDetail">✎ Edit your listing</button>`
+    ? `<div class="item-actions" style="justify-content:flex-start"><button class="btn" id="editListingDetail">✎ Edit your listing</button><button class="btn ghost" id="removeListingDetail">Remove</button></div><p class="form-note" style="margin-top:10px">You can change the title, price, image and description any time.</p>`
     : paypalReady
       ? `<button class="pp-btn" id="buyBtn">Purchase now</button><p class="form-note center" style="margin-top:10px">Pay ${esc(l.sellerName)} directly through PayPal.</p>`
       : `<button class="pp-btn" disabled>Purchase now</button><p class="form-note center" style="margin-top:10px">Checkout isn't connected yet. Check back soon.</p>`;
@@ -467,6 +610,21 @@ function openListing(id, l = listingsCache.find((item) => item.id === id)) {
     `${l.imageUrl ? `<img src="${esc(l.imageUrl)}" alt="${esc(l.title)}" style="width:100%;max-height:300px;object-fit:contain;border-radius:12px;margin-bottom:14px">` : ""}<div class="detail-meta"><span class="pill">${esc(l.category)}</span><span class="pill">by ${esc(l.sellerName)}</span></div><div class="price-lg">${money(l.priceCents, l.currency)}</div>${l.description ? `<p style="white-space:pre-line;color:#dddbe7">${esc(l.description)}</p>` : ""}<p class="form-err" role="alert"></p>${action}`,
   );
   $("editListingDetail")?.addEventListener("click", () => openListingForm(l));
+  $("removeListingDetail")?.addEventListener("click", async (e) => {
+    if (!confirm("Remove this listing from the marketplace?")) return;
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      await api(`/api/listings/${l.id}`, { method: "DELETE" });
+      closeC();
+      notify("Listing removed.");
+      await loadListings();
+      await refreshAccount();
+    } catch (err) {
+      btn.disabled = false;
+      notify(err.message);
+    }
+  });
   $("buyBtn")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
@@ -483,17 +641,20 @@ function openListing(id, l = listingsCache.find((item) => item.id === id)) {
 }
 
 function openListingForm(existing = null) {
-  if (!requireAccount("Create a free account to start selling on Nexus.", openListingForm)) return;
-  if (!seller) return openSellerSetup(openListingForm);
+  if (!requireAccount("Create a free account to sell on the Nexus marketplace.", openListingForm)) return;
+  const payoutFields = seller
+    ? ""
+    : `<div class="shop" style="margin:0 0 14px"><h3>Get paid for this listing</h3><p class="form-note" style="margin:2px 0 8px">Buyers pay you directly through PayPal. You can change these details later in Shop settings.</p><label class="field">Shop name<input name="shopName" maxlength="60" required value="${esc(displayName(currentUser))}"></label><label class="field">PayPal email<input name="paypalEmail" type="email" required value="${esc(currentUser.email)}"></label></div>`;
   openC(
     existing ? "Edit marketplace listing" : "Create a marketplace listing",
     `<form id="listingForm" novalidate>
+      ${payoutFields}
       <label class="field">Title<input name="title" maxlength="100" required value="${esc(existing?.title || "")}" placeholder="e.g. Custom beat production"></label>
       <label class="field">Category<select name="category">${CATEGORIES.map((c) => `<option${c === existing?.category ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
       <label class="field">Price (USD)<input name="price" inputmode="decimal" required value="${existing ? (existing.priceCents / 100).toFixed(2) : ""}" placeholder="50"></label>
       <label class="field">Description<textarea name="description" maxlength="1000" placeholder="What buyers get, turnaround time, how you'll deliver…">${esc(existing?.description || "")}</textarea></label>
       ${existing?.imageUrl ? `<img src="${esc(existing.imageUrl)}" alt="Current listing image" style="width:100px;height:100px;object-fit:cover;border-radius:10px;margin:6px 0">` : ""}
-      <label class="field">Listing image<input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><p class="form-note">Choose a new image only if you want to replace the current one (JPG, PNG, WEBP or GIF; max 12 MB).</p>
+      <label class="field">Listing image<input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label><p class="form-note">${existing ? "Choose a new image only if you want to replace the current one." : "Add a cover image for your listing (optional)."} JPG, PNG, WEBP or GIF; max 12 MB.</p>
       <p class="form-err" role="alert"></p>
       <div class="modal-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn">${existing ? "Save changes" : "Publish listing"}</button></div>
     </form>`,
@@ -508,7 +669,8 @@ function openListingForm(existing = null) {
       await api(existing ? `/api/listings/${existing.id}` : "/api/listings", { method: existing ? "PUT" : "POST", body: new FormData(form) });
       closeC();
       notify(existing ? "Your listing was updated." : "Your listing is live.");
-      await Promise.all([loadListings(), loadShop()]);
+      await loadListings();
+      await refreshAccount();
     } catch (err) {
       if (err.status === 401) return openAuth("login", "Your session expired. Log in again to continue.");
       setError(form, err.message);
@@ -936,7 +1098,7 @@ function openPostComposer() {
     } finally { setBusy(form, false); }
   });
 }
-Object.assign(window, { openPostComposer, shareNexusItem, searchAll, searchCreators, openCreatorProfile, openConversation, loadMessages });
+Object.assign(window, { openPostComposer, shareNexusItem, searchAll, searchCreators, openCreatorProfile, openConversation, loadMessages, loadFriends });
 
 // ---------- boot ----------
 
@@ -965,13 +1127,14 @@ onAuthChange((event, user) => {
       renderAccount();
       renderShop(null);
       renderListings();
+      loadFriends();
       searchCreators();
       loadVip();
     }
   } else if (event === "login" || event === "user_updated") {
     if (user && (!currentUser || currentUser.id !== user.id)) {
       currentUser = user;
-      refreshAccount().then(() => searchCreators());
+      refreshAccount().then(() => loadFriends()).then(() => searchCreators());
     }
   }
 });
@@ -1008,6 +1171,7 @@ async function boot() {
   if (!currentUser) currentUser = await getUser();
   renderAccount();
   await Promise.all([refreshAccount(), loadListings(), loadPosts()]);
+  await loadFriends();
   searchCreators();
   loadMessages();
   handleCheckoutReturn();

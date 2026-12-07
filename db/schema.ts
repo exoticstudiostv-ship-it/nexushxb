@@ -123,3 +123,22 @@ export const directMessages = pgTable("direct_messages", {
   body: text().notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => [index("direct_messages_sender_idx").on(t.senderId), index("direct_messages_recipient_idx").on(t.recipientId), index("direct_messages_created_idx").on(t.createdAt)]);
+
+// Friend connections between members. status: pending | accepted
+// A pair is stored once; the requester is whoever asked first.
+export const friendships = pgTable(
+  "friendships",
+  {
+    id: serial().primaryKey(),
+    requesterId: text("requester_id").notNull(),
+    addresseeId: text("addressee_id").notNull(),
+    status: text().notNull().default("pending"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    respondedAt: timestamp("responded_at"),
+  },
+  (t) => [
+    index("friendships_requester_idx").on(t.requesterId),
+    index("friendships_addressee_idx").on(t.addresseeId),
+    index("friendships_pair_idx").on(t.requesterId, t.addresseeId),
+  ],
+);
