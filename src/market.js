@@ -330,10 +330,10 @@ function renderAccount() {
   const avatar = $("topAvatar");
   if (join) join.style.display = u ? "none" : "";
   if (avatar) {
-    avatar.textContent = u ? initials(u) : "Y";
+    avatar.textContent = u ? initials(u) : "N";
     avatar.title = u ? `${displayName(u)} · Account` : "Join or log in";
   }
-  document.querySelectorAll(".composer .avatar").forEach((a) => (a.textContent = u ? initials(u) : "Y"));
+  document.querySelectorAll(".composer .avatar").forEach((a) => (a.textContent = u ? initials(u) : "N"));
 
   const profile = $("page-profile")?.querySelector(".panel");
   if (!profile) return;
@@ -892,7 +892,10 @@ async function loadPosts() {
   try {
     const posts = await api("/api/posts");
     feed.innerHTML = posts.length ? posts.map(postMarkup).join("") : '<div class="panel" style="padding:20px;text-align:center"><p class="muted">No community posts yet. Be the first to share something.</p></div>';
-  } catch (err) { console.warn("Community feed unavailable", err); }
+  } catch {
+    feed.innerHTML = '<div class="panel" style="padding:20px"><p class="muted">Community posts could not be loaded. <button type="button" class="linkish" data-retry-posts>Try again</button></p></div>';
+    feed.querySelector("[data-retry-posts]").addEventListener("click", loadPosts);
+  }
   await loadMyPosts();
 }
 async function loadMyPosts() {
