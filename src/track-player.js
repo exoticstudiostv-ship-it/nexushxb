@@ -1,10 +1,11 @@
 export function setupTrackPlayer(player) {
   const audio = player.querySelector("audio");
+  const label = player.querySelector(".track-label");
   const title = player.querySelector("#trackTitle");
   const artist = player.querySelector("#trackArtist");
   const status = player.querySelector("#trackStatus");
   const selector = "[data-play-track]";
-  const playError = "This track couldn’t play. Try again from the post.";
+  const playError = "This audio couldn’t play. Try again in a moment.";
   let trigger = null;
   let playbackRequest = 0;
 
@@ -12,9 +13,10 @@ export function setupTrackPlayer(player) {
     const playing = !audio.paused && !audio.ended && !audio.error;
     const source = audio.getAttribute("src");
     document.querySelectorAll(selector).forEach((button) => {
-      const label = playing && source === button.dataset.playTrack ? "Pause" : "Play";
-      button.textContent = label;
-      button.setAttribute("aria-label", `${label} ${button.dataset.trackTitle}`);
+      const action = playing && source === button.dataset.playTrack ? "Pause" : "Play";
+      const preview = button.hasAttribute("data-track-preview");
+      button.textContent = preview ? `${action} preview` : action;
+      button.setAttribute("aria-label", `${action} ${preview ? "preview of " : ""}${button.dataset.trackTitle}`);
     });
   }
 
@@ -32,6 +34,7 @@ export function setupTrackPlayer(player) {
       return;
     }
 
+    label.textContent = button.hasAttribute("data-track-preview") ? "Marketplace preview" : "Nexus player";
     title.textContent = button.dataset.trackTitle;
     artist.textContent = button.dataset.trackArtist;
     player.hidden = false;
