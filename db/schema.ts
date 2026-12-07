@@ -1,4 +1,5 @@
-import { boolean, index, integer, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { boolean, check, index, integer, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 // A creator who sells on the marketplace. Keyed by their Netlify Identity user id.
 export const sellers = pgTable("sellers", {
@@ -124,21 +125,15 @@ export const directMessages = pgTable("direct_messages", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => [index("direct_messages_sender_idx").on(t.senderId), index("direct_messages_recipient_idx").on(t.recipientId), index("direct_messages_created_idx").on(t.createdAt)]);
 
-// Friend connections between members. status: pending | accepted
-// A pair is stored once; the requester is whoever asked first.
-export const friendships = pgTable(
-  "friendships",
-  {
-    id: serial().primaryKey(),
-    requesterId: text("requester_id").notNull(),
-    addresseeId: text("addressee_id").notNull(),
-    status: text().notNull().default("pending"),
-    createdAt: timestamp("created_at").defaultNow().notNull(),
-    respondedAt: timestamp("responded_at"),
-  },
-  (t) => [
-    index("friendships_requester_idx").on(t.requesterId),
-    index("friendships_addressee_idx").on(t.addresseeId),
-    index("friendships_pair_idx").on(t.requesterId, t.addresseeId),
-  ],
-);
+export const friendships = pgTable("friendships", {
+  id: serial().primaryKey(),
+  requesterId: text("requester_id").notNull().references(() => creatorProfiles.userId, { onDelete: "cascade" }),
+  recipientId: text("recipient_id").notNull().references(() => creatorProfiles.userId, { onDelete: "cascade" }),
+  requestedAt: timestamp("requested_at").defaultNow().notNull(),
+  acceptedAt: timestamp("accepted_at"),
+}, (table) => [
+  index("friendships_requester_idx").on(table.requesterId),
+  index("friendships_recipient_idx").on(table.recipientId),
+  uniqueIndex("friendships_pair_idx").on(sql`least(${table.requesterId}, ${table.recipientId})`, sql`greatest(${table.requesterId}, ${table.recipientId})`),
+  check("friendships_distinct_members", sql`${table.requesterId} <> ${table.recipientId}`),
+]);

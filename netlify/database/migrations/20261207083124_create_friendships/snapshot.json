@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "634001d8-838e-43ea-87dd-ece7b408b463",
+  "id": "747b23a9-1e1f-45a1-adde-81439bddb424",
   "prevIds": [
     "425dee5c-9479-4807-bf68-698c680fb0f6"
   ],
@@ -224,20 +224,7 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "addressee_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "friendships"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "'pending'",
-      "generated": null,
-      "identity": null,
-      "name": "status",
+      "name": "recipient_id",
       "entityType": "columns",
       "schema": "public",
       "table": "friendships"
@@ -250,7 +237,7 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "created_at",
+      "name": "requested_at",
       "entityType": "columns",
       "schema": "public",
       "table": "friendships"
@@ -263,7 +250,7 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "responded_at",
+      "name": "accepted_at",
       "entityType": "columns",
       "schema": "public",
       "table": "friendships"
@@ -1139,7 +1126,7 @@
       "nameExplicit": true,
       "columns": [
         {
-          "value": "addressee_id",
+          "value": "recipient_id",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -1151,7 +1138,7 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "friendships_addressee_idx",
+      "name": "friendships_recipient_idx",
       "entityType": "indexes",
       "schema": "public",
       "table": "friendships"
@@ -1160,21 +1147,21 @@
       "nameExplicit": true,
       "columns": [
         {
-          "value": "requester_id",
-          "isExpression": false,
+          "value": "least(\"requester_id\", \"recipient_id\")",
+          "isExpression": true,
           "asc": true,
           "nullsFirst": false,
           "opclass": null
         },
         {
-          "value": "addressee_id",
-          "isExpression": false,
+          "value": "greatest(\"requester_id\", \"recipient_id\")",
+          "isExpression": true,
           "asc": true,
           "nullsFirst": false,
           "opclass": null
         }
       ],
-      "isUnique": false,
+      "isUnique": true,
       "where": null,
       "with": "",
       "method": "btree",
@@ -1330,6 +1317,40 @@
       "entityType": "indexes",
       "schema": "public",
       "table": "vip_purchases"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "requester_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "creator_profiles",
+      "columnsTo": [
+        "user_id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "friendships_requester_id_creator_profiles_user_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "friendships"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "recipient_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "creator_profiles",
+      "columnsTo": [
+        "user_id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "friendships_recipient_id_creator_profiles_user_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "friendships"
     },
     {
       "nameExplicit": false,
@@ -1493,6 +1514,13 @@
       "schema": "public",
       "table": "vip_purchases",
       "entityType": "uniques"
+    },
+    {
+      "value": "\"requester_id\" <> \"recipient_id\"",
+      "name": "friendships_distinct_members",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "friendships"
     }
   ],
   "renames": []

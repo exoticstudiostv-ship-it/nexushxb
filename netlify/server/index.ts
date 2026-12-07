@@ -1,6 +1,6 @@
 import type { Config, Context } from "@netlify/server";
 import { getStore } from "@netlify/blobs";
-import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { addMissingCreatorProfiles, creatorProfileFields } from "../../db/creator-directory.js";
 import { db } from "../../db/index.js";
 import { creatorProfiles, directMessages, friendships, listings, orders, posts, sellers, vipItems, vipPurchases } from "../../db/schema.js";
@@ -99,7 +99,7 @@ function publicListing(row: { listing: typeof listings.$inferSelect; seller: { d
     id: l.id,
     title: l.title,
     description: l.description,
-    imageUrl: l.imageKey ? `/api/listings/${l.id}/image` : null,
+    imageUrl: l.imageKey ? `/api/listings/${l.id}/image?v=${encodeURIComponent(l.imageKey.slice(l.imageKey.lastIndexOf("/") + 1))}` : null,
     category: l.category,
     priceCents: l.priceCents,
     currency: l.currency,
@@ -235,13 +235,67 @@ async function searchCreators(req: Request) {
     .orderBy(desc(creatorProfiles.updatedAt), creatorProfiles.userId).limit(60);
 }
 
-async function creatorProfile(id: string) {
+async function creatorProfile(req: Request, id: string) {
   const [profile] = await db.select(creatorProfileColumns).from(creatorProfiles).where(eq(creatorProfiles.userId,id)).limit(1);
   if (!profile) throw new HttpError(404, "Creator profile not found.");
   const rows = await db.select({ listing:listings, seller:{displayName:sellers.displayName} }).from(listings)
     .innerJoin(sellers,eq(listings.sellerId,sellers.userId))
     .where(and(eq(listings.sellerId,id),eq(listings.active,true))).orderBy(desc(listings.createdAt)).limit(50);
-  return { profile, listings:rows.map(publicListing) };
+  const user = await getAuthUser(req);
+  let friendship = null;
+  if (user && user.id !== id) {
+    const [record] = await db.select().from(friendships).where(or(
+      and(eq(friendships.requesterId, user.id), eq(friendships.recipientId, id)),
+      and(eq(friendships.requesterId, id), eq(friendships.recipientId, user.id)),
+    ));
+    if (record) friendship = publicFriendship(record, user.id);
+  }
+  return { profile, listings: rows.map(publicListing), friendship };
+}
+
+function publicFriendship(record: typeof friendships.$inferSelect, userId: string) {
+  return { id: record.id, status: record.acceptedAt ? "accepted" : record.requesterId === userId ? "outgoing" : "incoming" };
+}
+
+function friendshipMembers(userId: string) {
+  return or(eq(friendships.requesterId, userId), eq(friendships.recipientId, userId));
+}
+
+async function listFriends(req: Request) {
+  const user = await requireUser(req);
+  const rows = await db.select({ record: friendships, profile: creatorProfileColumns }).from(friendships)
+    .innerJoin(creatorProfiles, eq(creatorProfiles.userId, sql`case when ${friendships.requesterId} = ${user.id} then ${friendships.recipientId} else ${friendships.requesterId} end`))
+    .where(friendshipMembers(user.id)).orderBy(desc(friendships.requestedAt), desc(friendships.id));
+  return rows.map(({ record, profile }) => ({ ...publicFriendship(record, user.id), profile }));
+}
+
+async function sendFriendRequest(req: Request) {
+  const user = await requireUser(req);
+  const body = await readJson(req);
+  const recipientId = str(body.recipientId, 200);
+  if (!recipientId || recipientId === user.id) throw new HttpError(422, "Choose another member to add as a friend.");
+  const [recipient] = await db.select({ id: creatorProfiles.userId }).from(creatorProfiles).where(eq(creatorProfiles.userId, recipientId));
+  if (!recipient) throw new HttpError(404, "Member not found.");
+  await addMissingCreatorProfiles([{ userId: user.id, ...creatorProfileFields(user.name, user.creativeRole, user.bio) }]);
+  const [record] = await db.insert(friendships).values({ requesterId: user.id, recipientId }).onConflictDoNothing().returning();
+  if (!record) throw new HttpError(409, "There’s already a request or friendship with this member. Check your Friends tab.");
+  return publicFriendship(record, user.id);
+}
+
+async function acceptFriendRequest(req: Request, id: number) {
+  const user = await requireUser(req);
+  const [record] = await db.update(friendships).set({ acceptedAt: new Date() })
+    .where(and(eq(friendships.id, id), eq(friendships.recipientId, user.id), isNull(friendships.acceptedAt))).returning();
+  if (!record) throw new HttpError(404, "This friend request is no longer available to accept.");
+  return publicFriendship(record, user.id);
+}
+
+async function removeFriendship(req: Request, id: number) {
+  const user = await requireUser(req);
+  const [record] = await db.delete(friendships).where(and(eq(friendships.id, id), friendshipMembers(user.id)))
+    .returning({ id: friendships.id });
+  if (!record) throw new HttpError(404, "This friendship or request is no longer available.");
+  return { ok: true };
 }
 
 async function listDirectMessages(req: Request) {
@@ -264,139 +318,6 @@ async function sendDirectMessage(req: Request) {
   if (!recipient) throw new HttpError(404, "Creator not found.");
   const [saved] = await db.insert(directMessages).values({ senderId:user.id, recipientId, body:message }).returning();
   return saved;
-}
-
-
-// ---------- friends ----------
-
-type FriendRow = typeof friendships.$inferSelect;
-
-async function profilesForIds(ids: string[]) {
-  const unique = [...new Set(ids)].filter(Boolean);
-  if (!unique.length) return new Map<string, { userId: string; displayName: string; creativeRole: string; bio: string }>();
-  const rows = await db.select(creatorProfileColumns).from(creatorProfiles).where(inArray(creatorProfiles.userId, unique));
-  return new Map(rows.map((row) => [row.userId, row]));
-}
-
-function friendPerson(
-  id: string,
-  profiles: Map<string, { userId: string; displayName: string; creativeRole: string; bio: string }>,
-  since: Date | null,
-) {
-  const profile = profiles.get(id);
-  return {
-    userId: id,
-    displayName: profile?.displayName || "Nexus member",
-    creativeRole: profile?.creativeRole || "Creator",
-    bio: profile?.bio || "",
-    since,
-  };
-}
-
-const otherSide = (row: FriendRow, userId: string) => (row.requesterId === userId ? row.addresseeId : row.requesterId);
-
-async function listFriends(req: Request) {
-  const user = await requireUser(req);
-  const rows = await db
-    .select()
-    .from(friendships)
-    .where(or(eq(friendships.requesterId, user.id), eq(friendships.addresseeId, user.id)))
-    .orderBy(desc(friendships.createdAt))
-    .limit(500);
-  const profiles = await profilesForIds(rows.map((row) => otherSide(row, user.id)));
-  const accepted = rows.filter((row) => row.status === "accepted");
-  const incoming = rows.filter((row) => row.status === "pending" && row.addresseeId === user.id);
-  const outgoing = rows.filter((row) => row.status === "pending" && row.requesterId === user.id);
-  return {
-    friends: accepted.map((row) => ({
-      ...friendPerson(otherSide(row, user.id), profiles, row.respondedAt ?? row.createdAt),
-      friendSince: row.respondedAt ?? row.createdAt,
-    })),
-    incoming: incoming.map((row) => ({ ...friendPerson(row.requesterId, profiles, row.createdAt), requestedAt: row.createdAt })),
-    outgoing: outgoing.map((row) => ({ ...friendPerson(row.addresseeId, profiles, row.createdAt), requestedAt: row.createdAt })),
-  };
-}
-
-async function requestFriend(req: Request) {
-  const user = await requireUser(req);
-  const body = await readJson(req);
-  const targetId = str(body.userId, 200);
-  if (!targetId) throw new HttpError(422, "Choose a member to add as a friend.");
-  if (targetId === user.id) throw new HttpError(422, "You can't add yourself as a friend.");
-
-  const [target] = await db
-    .select({ userId: creatorProfiles.userId })
-    .from(creatorProfiles)
-    .where(eq(creatorProfiles.userId, targetId))
-    .limit(1);
-  if (!target) throw new HttpError(404, "We couldn't find that member.");
-
-  const [existing] = await db
-    .select()
-    .from(friendships)
-    .where(
-      or(
-        and(eq(friendships.requesterId, user.id), eq(friendships.addresseeId, targetId)),
-        and(eq(friendships.requesterId, targetId), eq(friendships.addresseeId, user.id)),
-      ),
-    )
-    .limit(1);
-
-  if (existing) {
-    if (existing.status === "accepted") return { status: "friends" };
-    if (existing.requesterId === user.id) return { status: "pending" };
-    // They already asked us — accept instead of creating a second row.
-    await db.update(friendships).set({ status: "accepted", respondedAt: new Date() }).where(eq(friendships.id, existing.id));
-    return { status: "friends" };
-  }
-
-  await db.insert(friendships).values({ requesterId: user.id, addresseeId: targetId }).onConflictDoNothing();
-  return { status: "pending" };
-}
-
-async function respondToFriendRequest(req: Request) {
-  const user = await requireUser(req);
-  const body = await readJson(req);
-  const requesterId = str(body.userId, 200);
-  const action = str(body.action, 20).toLowerCase();
-  if (!requesterId) throw new HttpError(422, "Choose a friend request to answer.");
-  if (action !== "accept" && action !== "decline") throw new HttpError(422, "Accept or decline the request.");
-
-  const [request] = await db
-    .select()
-    .from(friendships)
-    .where(
-      and(
-        eq(friendships.requesterId, requesterId),
-        eq(friendships.addresseeId, user.id),
-        eq(friendships.status, "pending"),
-      ),
-    )
-    .limit(1);
-  if (!request) throw new HttpError(404, "That friend request is no longer waiting.");
-
-  if (action === "accept") {
-    await db.update(friendships).set({ status: "accepted", respondedAt: new Date() }).where(eq(friendships.id, request.id));
-    return { status: "friends" };
-  }
-  await db.delete(friendships).where(eq(friendships.id, request.id));
-  return { status: "declined" };
-}
-
-async function removeFriend(req: Request, otherId: string) {
-  const user = await requireUser(req);
-  if (!otherId || otherId === user.id) throw new HttpError(422, "Choose a friend to remove.");
-  const removed = await db
-    .delete(friendships)
-    .where(
-      or(
-        and(eq(friendships.requesterId, user.id), eq(friendships.addresseeId, otherId)),
-        and(eq(friendships.requesterId, otherId), eq(friendships.addresseeId, user.id)),
-      ),
-    )
-    .returning({ id: friendships.id });
-  if (!removed.length) throw new HttpError(404, "That friendship wasn't found.");
-  return { ok: true };
 }
 
 // ---------- route handlers ----------
@@ -426,14 +347,15 @@ async function saveSeller(req: Request) {
   return seller;
 }
 
-async function listListings() {
-  const rows = await db
+async function listListings(req: Request) {
+  const mine = new URL(req.url).searchParams.get("mine") === "1" ? await requireUser(req) : null;
+  const query = db
     .select({ listing: listings, seller: { displayName: sellers.displayName } })
     .from(listings)
     .innerJoin(sellers, eq(listings.sellerId, sellers.userId))
-    .where(eq(listings.active, true))
-    .orderBy(desc(listings.createdAt))
-    .limit(100);
+    .where(and(eq(listings.active, true), mine ? eq(listings.sellerId, mine.id) : undefined))
+    .orderBy(desc(listings.createdAt), desc(listings.id));
+  const rows = mine ? await query : await query.limit(100);
   return rows.map(publicListing);
 }
 
@@ -475,24 +397,26 @@ async function createListing(req: Request) {
 
 async function updateListing(req: Request, id: number) {
   const user = await requireUser(req);
-  const [current] = await db.select().from(listings).where(and(eq(listings.id, id), eq(listings.sellerId, user.id), eq(listings.active, true)));
+  const ownedListing = and(eq(listings.id, id), eq(listings.sellerId, user.id), eq(listings.active, true));
+  const [current] = await db.select({ id: listings.id }).from(listings).where(ownedListing);
   if (!current) throw new HttpError(404, "Listing not found.");
-  if (!(req.headers.get("content-type") || "").includes("multipart/form-data")) throw new HttpError(400, "Submit the listing form again.");
-  const form = await req.formData();
-  const body = Object.fromEntries(form.entries());
+  const isMultipart = (req.headers.get("content-type") || "").includes("multipart/form-data");
+  const form = isMultipart ? await req.formData() : null;
+  const body = form ? Object.fromEntries(form.entries()) : await readJson(req);
   const title = str(body.title, 100);
   const description = str(body.description, 1000);
   const category = CATEGORIES.includes(str(body.category, 40)) ? str(body.category, 40) : "Service";
   const priceCents = parsePriceCents(body.price);
   if (title.length < 3) throw new HttpError(422, "Give your listing a title.");
   if (!Number.isInteger(priceCents) || priceCents < 100 || priceCents > 1_000_000) throw new HttpError(422, "Set a price between $1 and $10,000.");
-  const image = form.get("image");
+  const image = form?.get("image");
   const imageData = image instanceof File && image.size ? await saveCoverImage(image, `listings/${user.id}`) : null;
   const [updated] = await db.update(listings).set({
     title, description, category, priceCents,
     ...(imageData ? { imageKey: imageData.key, imageType: imageData.type } : {}),
-  }).where(and(eq(listings.id, id), eq(listings.sellerId, user.id), eq(listings.active, true))).returning();
+  }).where(ownedListing).returning();
   const seller = await getSeller(user.id);
+  if (!updated || !seller) throw new HttpError(404, "Listing not found.");
   return publicListing({ listing: updated, seller });
 }
 
@@ -537,7 +461,7 @@ async function myShop(req: Request) {
     .innerJoin(listings, eq(orders.listingId, listings.id))
     .where(and(eq(orders.sellerId, user.id), eq(orders.status, "pending")))
     .limit(50);
-  return { seller, listings: mine, sales, pending };
+  return { seller, listings: seller ? mine.map((listing) => publicListing({ listing, seller })) : [], sales, pending };
 }
 
 async function startCheckout(req: Request) {
@@ -858,18 +782,21 @@ async function route(req: Request): Promise<unknown> {
   if (path === "/api/profile" && method === "PUT") return updateCreatorProfile(req);
   if (path === "/api/creators" && method === "GET") return searchCreators(req);
   const creatorMatch = path.match(/^\/api\/creators\/([^/]+)$/);
-  if (creatorMatch && method === "GET") return creatorProfile(decodeURIComponent(creatorMatch[1]));
+  if (creatorMatch && method === "GET") return creatorProfile(req, decodeURIComponent(creatorMatch[1]));
+  if (path === "/api/friends" && method === "GET") return listFriends(req);
+  if (path === "/api/friends" && method === "POST") return sendFriendRequest(req);
+  const friendshipMatch = path.match(/^\/api\/friends\/([1-9]\d{0,9})$/);
+  if (friendshipMatch && Number(friendshipMatch[1]) <= 2_147_483_647) {
+    const id = Number(friendshipMatch[1]);
+    if (method === "PUT") return acceptFriendRequest(req, id);
+    if (method === "DELETE") return removeFriendship(req, id);
+  }
   if (path === "/api/messages" && method === "GET") return listDirectMessages(req);
   if (path === "/api/messages" && method === "POST") return sendDirectMessage(req);
-  if (path === "/api/friends" && method === "GET") return listFriends(req);
-  if (path === "/api/friends" && method === "POST") return requestFriend(req);
-  if (path === "/api/friends/respond" && method === "POST") return respondToFriendRequest(req);
-  const friendMatch = path.match(/^\/api\/friends\/([^/]+)$/);
-  if (friendMatch && method === "DELETE") return removeFriend(req, decodeURIComponent(friendMatch[1]));
   if (path === "/api/seller" && method === "PUT") return saveSeller(req);
   const listingImageMatch = path.match(/^\/api\/listings\/(\d+)\/image$/);
   if (listingImageMatch && method === "GET") return listingImage(Number(listingImageMatch[1]));
-  if (path === "/api/listings" && method === "GET") return listListings();
+  if (path === "/api/listings" && method === "GET") return listListings(req);
   if (path === "/api/listings" && method === "POST") return createListing(req);
   const listingEditMatch = path.match(/^\/api\/listings\/(\d+)$/);
   if (listingEditMatch && method === "PUT") return updateListing(req, Number(listingEditMatch[1]));
