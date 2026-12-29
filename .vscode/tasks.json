@@ -1,0 +1,23 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Preview NEXUS website",
+			"type": "shell",
+			"command": "npm run build && npx netlify dev",
+			"args": [],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Preview NEXUS website offline",
+			"type": "shell",
+			"command": "npx netlify dev --offline --no-open",
+			"args": [],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}

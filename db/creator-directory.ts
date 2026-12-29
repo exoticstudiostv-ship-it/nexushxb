@@ -1,5 +1,5 @@
-import { db } from "./index.js";
-import { creatorProfiles } from "./schema.js";
+import { db } from "./index.ts";
+import { creatorProfiles } from "./schema.ts";
 
 function profileText(value: unknown, max: number) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";

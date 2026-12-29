@@ -1,0 +1,175 @@
+.sidebar {
+  padding: 14px 10px 18px;
+  overflow-y: auto;
+  border: 1px solid #e3dff1;
+  border-radius: 22px;
+  background: #fff;
+  color: #19171f;
+  box-shadow: 0 6px 24px #251d4a0d;
+}
+
+.sidebar .brand {
+  gap: 7px;
+  padding: 0 4px 17px;
+}
+
+.sidebar-menu {
+  margin-right: 7px;
+  color: #777383;
+  font-size: 15px;
+}
+
+.sidebar .mark {
+  width: 30px;
+  height: 30px;
+  flex-basis: 30px;
+  filter: none;
+}
+
+.sidebar .brand strong {
+  font-size: 19px;
+  letter-spacing: -.5px;
+}
+
+.sidebar-actions {
+  display: flex;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.sidebar-actions button {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  border-radius: 22px;
+  padding: 11px 6px;
+  background: #17151c;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.sidebar-actions button + button {
+  background: #ffdbc1;
+  color: #8e3d04;
+}
+
+.sidebar .nav {
+  gap: 2px;
+}
+
+.sidebar .nav button {
+  width: 100%;
+  min-height: 36px;
+  gap: 10px;
+  padding: 5px;
+  border-radius: 11px;
+  color: #28252f;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sidebar .nav button.active {
+  background: #eeebfc;
+  color: #19171f;
+  font-weight: 800;
+}
+
+.sidebar .nav button:not(:disabled):hover {
+  background: #eeebfc;
+  color: #19171f;
+}
+
+.sidebar .nav button:disabled,
+.sidebar-actions button:disabled {
+  cursor: not-allowed;
+}
+
+.sidebar .nav button:disabled:hover {
+  background: transparent;
+  color: #28252f;
+}
+
+.sidebar .nav button:focus-visible {
+  outline: 2px solid #6251d9;
+  outline-offset: 2px;
+}
+
+.sidebar .nav .ico {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  border-radius: 8px;
+  background: #ddd7ff;
+  color: #5846c7;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.sidebar .nav button.active .ico {
+  background: #5545d8;
+  color: #fff;
+}
+
+.sidebar .nav button[data-page="messages"] .ico,
+.sidebar .nav button[data-page="media-kit"] .ico {
+  background: #eeece8;
+  color: #55515a;
+}
+
+.sidebar .nav button[data-page="discover"] .ico,
+.sidebar .nav button[data-page="friends"] .ico,
+.sidebar .nav button[data-page="market"] .ico,
+.sidebar .nav button[data-page="campaign"] .ico {
+  background: #caeed8;
+  color: #188a4b;
+}
+
+.sidebar .nav button[data-page="watch-earn"] .ico,
+.sidebar .nav button[data-page="youtube"] .ico {
+  background: #ffdbc1;
+  color: #ad520e;
+}
+
+.sidebar .nav-heading {
+  padding: 12px 5px 3px;
+  color: #807a8e;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0;
+}
+
+@media (max-width: 720px) {
+  .sidebar {
+    padding: 10px;
+    overflow: hidden;
+  }
+
+  .sidebar .brand {
+    padding-bottom: 8px;
+  }
+
+  .sidebar-actions {
+    max-width: 220px;
+    margin-bottom: 8px;
+  }
+
+  .sidebar .nav {
+    display: flex;
+    overflow-x: auto;
+    padding: 2px 2px 6px;
+  }
+
+  .sidebar .nav button {
+    width: auto;
+    flex: 0 0 auto;
+    padding-right: 10px;
+    white-space: nowrap;
+  }
+
+  .sidebar .nav-heading {
+    display: none;
+  }
+}
