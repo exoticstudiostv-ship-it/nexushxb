@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Watch video — NEXUS</title>
+  <style>
+    body { margin: 0; background: #17151d; color: white; font: 16px system-ui, sans-serif; text-align: center; }
+    main { max-width: 1000px; margin: auto; padding: 18px; }
+    iframe, video { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; background: #000; }
+    a { color: #b7e9c5; }
+    #countdown { color: #b7e9c5; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main>
+    <p id="countdown-message" hidden>This tab closes in <span id="countdown">30</span> seconds. Return to NEXUS to answer the question.</p>
+    <p id="status" role="status"></p>
+    <div id="player"></div>
+    <p id="fallback"></p>
+  </main>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const provider = params.get("provider");
+    const id = params.get("id") || "";
+    const status = document.getElementById("status");
+    const player = document.getElementById("player");
+    if (provider === "youtube" && /^[a-zA-Z0-9_-]{11}$/.test(id)) {
+      const frame = document.createElement("iframe");
+      frame.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1`;
+      frame.title = "YouTube video";
+      frame.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture";
+      frame.allowFullscreen = true;
+      player.append(frame);
+      const fallback = document.createElement("a");
+      fallback.href = `https://www.youtube.com/watch?v=${id}`;
+      fallback.target = "_blank";
+      fallback.rel = "noopener noreferrer";
+      fallback.textContent = "Open on YouTube if the video cannot be embedded";
+      document.getElementById("fallback").append(fallback);
+    } else if (provider === "post" && /^[1-9]\d{0,9}$/.test(id) && Number(id) <= 2147483647) {
+      const video = document.createElement("video");
+      video.src = `/api/posts/${id}/media`;
+      video.controls = true;
+      video.autoplay = true;
+      video.playsInline = true;
+      player.append(video);
+    } else {
+      status.textContent = "This video link is invalid.";
+    }
+    if (player.hasChildNodes()) {
+      const countdownMessage = document.getElementById("countdown-message");
+      const countdown = document.getElementById("countdown");
+      const deadline = Date.now() + 30000;
+      const updateCountdown = () => {
+        const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+        countdown.textContent = seconds;
+        document.title = `${seconds}s · Watch video — NEXUS`;
+      };
+      countdownMessage.hidden = false;
+      updateCountdown();
+      const countdownTimer = setInterval(updateCountdown, 250);
+      document.addEventListener("visibilitychange", updateCountdown);
+      setTimeout(() => {
+        clearInterval(countdownTimer);
+        window.close();
+        if (!window.closed) {
+          countdownMessage.hidden = true;
+          document.title = "Return to NEXUS";
+          status.textContent = "Please close this tab and return to NEXUS to answer the question.";
+        }
+      }, 30000);
+    }
+  </script>
+</body>
+</html>

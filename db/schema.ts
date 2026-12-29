@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, pgTable, primaryKey, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 // A creator who sells on the marketplace. Keyed by their Netlify Identity user id.
 export const sellers = pgTable("sellers", {
@@ -71,6 +71,80 @@ export const posts = pgTable("posts", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => [index("posts_author_idx").on(t.authorId), index("posts_created_idx").on(t.createdAt)]);
 
+export const watchCampaigns = pgTable("watch_campaigns", {
+  id: serial().primaryKey(),
+  userId: text("user_id").notNull(),
+  requestId: text("request_id").notNull(),
+  videoId: text("video_id").notNull(),
+  videoTitle: text("video_title").notNull(),
+  targetWatches: integer("target_watches").notNull().default(20),
+  deliveredWatches: integer("delivered_watches").notNull().default(0),
+  costQuarters: integer("cost_quarters").notNull().default(80),
+  refundedQuarters: integer("refunded_quarters").notNull().default(0),
+  status: text().notNull().default("active"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+}, (t) => [
+  uniqueIndex("watch_campaigns_request_unique").on(t.userId, t.requestId),
+  uniqueIndex("watch_campaigns_active_video_idx").on(t.userId, t.videoId).where(sql`${t.status} = 'active'`),
+  uniqueIndex("watch_campaigns_active_user_idx").on(t.userId).where(sql`${t.status} = 'active'`),
+  index("watch_campaigns_delivery_idx").on(t.videoId, t.status, t.createdAt, t.id),
+  check("watch_campaigns_delivery_valid", sql`${t.deliveredWatches} BETWEEN 0 AND ${t.targetWatches}`),
+  check("watch_campaigns_package_valid", sql`(${t.targetWatches} = 20 AND ${t.costQuarters} IN (40, 80)) OR (${t.targetWatches} = 30 AND ${t.costQuarters} = 120)`),
+  check("watch_campaigns_refund_valid", sql`${t.refundedQuarters} BETWEEN 0 AND ${t.costQuarters}`),
+  check("watch_campaigns_status_valid", sql`${t.status} IN ('active', 'completed', 'cancelled')`),
+]);
+
+export const watchRewards = pgTable("watch_rewards", {
+  userId: text("user_id").notNull(),
+  videoKey: text("video_key").notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  wantsMore: boolean("wants_more"),
+  campaignId: integer("campaign_id").references(() => watchCampaigns.id),
+}, (t) => [primaryKey({ columns: [t.userId, t.videoKey] })]);
+
+export const watchCreditGrants = pgTable("watch_credit_grants", {
+  id: text().primaryKey(),
+  userId: text("user_id").notNull(),
+  quarters: integer().notNull(),
+  reason: text().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("watch_credit_grants_user_idx").on(t.userId),
+  check("watch_credit_grants_quarters_check", sql`${t.quarters} > 0`),
+]);
+
+export const creditPurchases = pgTable("credit_purchases", {
+  paypalOrderId: text("paypal_order_id").primaryKey(),
+  userId: text("user_id").notNull(),
+  status: text("status").notNull().default("created"),
+  captureId: text("capture_id").unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+}, (t) => [
+  index("credit_purchases_user_idx").on(t.userId, t.createdAt),
+  check("credit_purchases_status_check", sql`${t.status} IN ('created', 'pending', 'completed')`),
+]);
+
+export const stripeCreditPurchases = pgTable("stripe_credit_purchases", {
+  id: text().primaryKey(),
+  userId: text("user_id").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("stripe_credit_purchases_user_idx").on(t.userId, t.createdAt),
+]);
+
+export const stripeCreditPayments = pgTable("stripe_credit_payments", {
+  sessionId: text("session_id").primaryKey(),
+  purchaseId: text("purchase_id").notNull().references(() => stripeCreditPurchases.id),
+  status: text().notNull().default("pending"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+}, (t) => [
+  check("stripe_credit_payments_status_check", sql`${t.status} IN ('pending', 'completed', 'failed')`),
+]);
+
 // ---------- VIP vault ----------
 // Plugins and beats the site owner shares with paying VIP members.
 // downloadUrl is only ever returned to VIP members (and the owner).
@@ -118,6 +192,56 @@ export const creatorProfiles = pgTable("creator_profiles", {
   bio: text().notNull().default(""),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (t) => [index("creator_profiles_name_idx").on(t.displayName), index("creator_profiles_role_idx").on(t.creativeRole)]);
+
+export const mediaKits = pgTable(
+  "media_kits",
+  {
+    userId: text("user_id").primaryKey(),
+    displayName: text("display_name").notNull(),
+    creativeRole: text("creative_role").notNull().default("Creator"),
+    headline: text().notNull().default(""),
+    bio: text().notNull().default(""),
+    niches: text().notNull().default(""),
+    youtubeUrl: text("youtube_url").notNull().default(""),
+    instagramUrl: text("instagram_url").notNull().default(""),
+    tiktokUrl: text("tiktok_url").notNull().default(""),
+    subscribers: integer().notNull().default(0),
+    averageViews: integer("average_views").notNull().default(0),
+    engagementRateBps: integer("engagement_rate_bps").notNull().default(0),
+    isPublic: boolean("is_public").notNull().default(false),
+    slug: text("slug"),
+    coverImageKey: text("cover_image_key"),
+    coverImageType: text("cover_image_type"),
+    avatarImageKey: text("avatar_image_key"),
+    avatarImageType: text("avatar_image_type"),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (t) => [
+    index("media_kits_public_idx").on(t.isPublic),
+    uniqueIndex("media_kits_slug_idx").on(t.slug),
+    check("media_kits_subscribers_nonnegative", sql`${t.subscribers} >= 0`),
+    check("media_kits_views_nonnegative", sql`${t.averageViews} >= 0`),
+    check("media_kits_engagement_range", sql`${t.engagementRateBps} >= 0 AND ${t.engagementRateBps} <= 10000`),
+  ],
+);
+
+export const mediaKitHandles = pgTable("media_kit_handles", {
+  slug: text("slug").primaryKey(),
+  userId: text("user_id").notNull().references(() => mediaKits.userId, { onDelete: "cascade" }),
+}, (t) => [index("media_kit_handles_user_idx").on(t.userId)]);
+
+export const youtubeConnections = pgTable("youtube_connections", {
+  userId: text("user_id").primaryKey(),
+  channelId: text("channel_id").notNull(),
+  refreshTokenEncrypted: text("refresh_token_encrypted").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const youtubeVideoIndex = pgTable("youtube_video_index", {
+  userId: text("user_id").notNull().references(() => youtubeConnections.userId, { onDelete: "cascade" }),
+  videoId: text("video_id").notNull(),
+  channelId: text("channel_id").notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.videoId] })]);
 
 export const directMessages = pgTable("direct_messages", {
   id: serial().primaryKey(),

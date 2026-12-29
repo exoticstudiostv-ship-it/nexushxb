@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NEXUS — The creative community</title>
 <link rel="stylesheet" href="/track-player.css">
+<link rel="stylesheet" href="/landing.css">
 <style>
 .item-actions.creator-actions{justify-content:flex-start;align-items:center}
 .nav a{color:#b8b7c8;text-decoration:none;text-align:left;padding:12px 14px;border-radius:12px;display:flex;gap:13px;align-items:center;font-weight:600}.nav a:hover,.nav a:focus-visible{background:#29233b;color:#fff}.nav svg.ico{height:18px;flex:0 0 20px}.nav-external{margin-left:auto;color:var(--muted)}
@@ -22,32 +23,261 @@ input[type="file"]:focus-visible{outline:3px solid #f16cba;outline-offset:3px}
 .modal-actions .btn[type="submit"]:hover{filter:brightness(1.2);transform:translateY(-1px)}
 .member-search{display:flex;gap:8px;max-width:600px;margin:18px 0}.member-search .search,.topbar .search{min-width:0}.member-search .search:focus-visible,.topbar .search:focus-visible{outline:2px solid #ab91ff;outline-offset:2px}.item-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}.market-item,.vip-item{flex-wrap:wrap}.market-item .meta,.vip-item .meta{min-width:120px;overflow-wrap:anywhere}@media(max-width:480px){.item-actions{width:100%;margin-top:2px}}
 .compose-trigger{flex:1;min-width:0;border:1px solid var(--line);background:var(--panel2);color:#dddbe7;padding:12px 14px;border-radius:25px;text-align:left;font:inherit;cursor:pointer}.compose-trigger:hover{border-color:#ab91ff}.compose-trigger:focus-visible{outline:2px solid #ab91ff;outline-offset:2px}
-.marketplace-vip{position:relative;overflow:hidden;align-items:center;padding:22px 20px;border:2px solid #f3c969;background:radial-gradient(ellipse at 90% 0,#8a5b1c66 0,transparent 55%),linear-gradient(115deg,#352313,#241b31 58%,#171725);box-shadow:0 0 0 3px #f3c96920,0 10px 30px #0007}.marketplace-vip:before{content:"◆";position:absolute;right:30%;top:-42px;font-size:150px;color:#f3c96912;pointer-events:none}.marketplace-vip-copy{position:relative;z-index:1;max-width:560px}.marketplace-vip-copy h3{font-size:22px;margin:10px 0 4px;color:#fff2cf}.marketplace-vip-copy p{margin:4px 0 10px;color:#e0d4c0;font-size:13px}.marketplace-vip-price{font-size:28px;font-weight:950;color:#f8d77f;line-height:1.2}.marketplace-vip-price small{display:block;font-size:10px;letter-spacing:1.3px;color:#f3dfb2}.marketplace-vip-actions{position:relative;z-index:1;display:grid;gap:9px;min-width:210px}.marketplace-vip-buy{min-height:50px;padding:13px 18px;font-size:15px;font-weight:950;border:2px solid #fff0b5;box-shadow:0 0 0 3px #f3c96930,0 7px 22px #f3c96955}.marketplace-vip-buy:hover{filter:brightness(1.13);transform:translateY(-2px)}.marketplace-vip-buy:disabled{opacity:.8;cursor:default}@media(max-width:720px){.marketplace-vip{align-items:stretch}.marketplace-vip-actions{min-width:0}.marketplace-vip-copy h3{font-size:19px}}</style></head>
-<body><div class="shell">
-<aside class="sidebar"><div class="brand"><img class="mark" src="/nexus-logo.svg" alt="NEXUS logo"><div><strong>NEXUS</strong><small>HXB</small></div></div>
+.home-video-preview{display:block;border:0;padding:0;cursor:pointer}.home-video-preview:focus-visible{outline:3px solid #826af3;outline-offset:3px}
+.topbar{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) auto;gap:14px}.topbar .search{width:100%;justify-self:center}.top-account{display:flex;align-items:center;gap:9px;min-width:0;max-width:230px;padding:4px 12px 4px 4px;border:0;border-radius:28px;background:#e1dcf8;color:#171425;font-weight:750}.top-account .avatar{flex:0 0 36px;color:#fff}.top-account-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.top-credit{display:flex;align-items:center;gap:7px;min-height:40px;padding:8px 14px;border:1px solid #e6e2f1;border-radius:28px;background:#fff;color:#171425;font-weight:800;white-space:nowrap}.top-credit-icon{color:#e99908;font-size:18px}.top-account:focus-visible,.top-credit:focus-visible{outline:3px solid #826af3;outline-offset:2px}@media(max-width:600px){.topbar{grid-template-columns:minmax(0,1fr) auto;gap:10px}.topbar .search{grid-column:1/-1;grid-row:2;max-width:none}.top-account{justify-self:start;max-width:100%}.top-credit{grid-column:2;grid-row:1}}
+.account-menu{position:relative;min-width:0}.account-dropdown{position:absolute;top:calc(100% + 8px);left:0;z-index:4;width:224px;max-width:calc(100vw - 24px);padding:8px;background:#fff;border:1px solid #e6e2f1;border-radius:18px;box-shadow:0 8px 24px #19142a24;color:#171425}.account-dropdown[hidden]{display:none}.account-dropdown button,.account-dropdown a{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:10px;background:transparent;color:inherit;text-align:left;text-decoration:none;font-size:14px}.account-dropdown button:hover,.account-dropdown a:hover{background:#f3f0fa}.account-dropdown button:focus-visible,.account-dropdown a:focus-visible{outline:2px solid #826af3;outline-offset:-2px}.account-menu-icon{display:grid;place-items:center;flex:0 0 26px;width:26px;height:26px;border-radius:8px;background:#f0edea;font-size:14px}.account-menu-icon.credits{background:#fff0d3}.account-menu-divider{height:1px;margin:6px -8px;background:#eeeaf0}
+.youtube-library{max-width:1080px;margin:12px auto;color:#171425}.youtube-library h1{margin:0 0 4px;font-size:clamp(28px,4vw,40px);letter-spacing:-1px}.youtube-library>p{color:#6f6c8a;margin:0 0 22px}.youtube-library-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:16px}.youtube-library-card{overflow:hidden;border:1px solid #e6e2f1;border-radius:16px;background:#fff}.youtube-library-card a{display:block;color:inherit;text-decoration:none}.youtube-library-card a:focus-visible{outline:3px solid #826af3;outline-offset:-3px}.youtube-library-card img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#17151d}.youtube-library-card div{padding:12px}.youtube-library-card strong,.youtube-library-card small{display:block;overflow-wrap:anywhere}.youtube-library-card small{margin-top:5px;color:#6f6c8a}.youtube-library-status{margin:18px 0;color:#6f6c8a}.youtube-library-more{margin-top:20px}
+.youtube-library h1,.youtube-library>p{color:#fff}
+.market-coming-soon{max-width:720px;margin:28px auto;padding:clamp(24px,5vw,48px);border:1px solid #e6e2f1;border-radius:24px;background:#fff;color:#171425}.market-coming-soon span{display:inline-block;padding:6px 12px;border-radius:20px;background:#e7f8ec;color:#188a4b;font-size:12px;font-weight:800}.market-coming-soon h1{margin:18px 0 8px;font-size:clamp(30px,5vw,44px);line-height:1.1}.market-coming-soon p{max-width:480px;margin:0;color:#6f6c8a}
+.market-beatstars-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}.market-beatstars-actions a{display:inline-block;text-decoration:none}.market-beatstars-actions a:focus-visible{outline:3px solid #826af3;outline-offset:3px}.market-beatstars-actions .market-sell-link{background:#f0edf8;color:#171425}.market-coming-soon .market-note{margin-top:20px;font-size:13px}
+.market-beatstars-tracks{display:grid;gap:12px;margin-top:24px}.market-beatstars-tracks h2{margin:0;font-size:20px}.market-beatstars-tracks iframe{display:block;width:100%;height:140px;border:0;border-radius:12px}
+.marketplace-vip{position:relative;overflow:hidden;align-items:center;padding:22px 20px;border:2px solid #f3c969;background:radial-gradient(ellipse at 90% 0,#8a5b1c66 0,transparent 55%),linear-gradient(115deg,#352313,#241b31 58%,#171725);box-shadow:0 0 0 3px #f3c96920,0 10px 30px #0007}.marketplace-vip:before{content:"◆";position:absolute;right:30%;top:-42px;font-size:150px;color:#f3c96912;pointer-events:none}.marketplace-vip-copy{position:relative;z-index:1;max-width:560px}.marketplace-vip-copy h3{font-size:22px;margin:10px 0 4px;color:#fff2cf}.marketplace-vip-copy p{margin:4px 0 10px;color:#e0d4c0;font-size:13px}.marketplace-vip-price{font-size:28px;font-weight:950;color:#f8d77f;line-height:1.2}.marketplace-vip-price small{display:block;font-size:10px;letter-spacing:1.3px;color:#f3dfb2}.marketplace-vip-actions{position:relative;z-index:1;display:grid;gap:9px;min-width:210px}.marketplace-vip-buy{min-height:50px;padding:13px 18px;font-size:15px;font-weight:950;border:2px solid #fff0b5;box-shadow:0 0 0 3px #f3c96930,0 7px 22px #f3c96955}.marketplace-vip-buy:hover{filter:brightness(1.13);transform:translateY(-2px)}.marketplace-vip-buy:disabled{opacity:.8;cursor:default}@media(max-width:720px){.marketplace-vip{align-items:stretch}.marketplace-vip-actions{min-width:0}.marketplace-vip-copy h3{font-size:19px}}.new-home{max-width:1080px;margin:0 auto;padding:8px 0 24px}.views-card h1{font-size:clamp(28px,4vw,48px);line-height:1.05;margin:0 0 22px;letter-spacing:-2px}.views-main{display:grid;grid-template-columns:minmax(0,520px) 1fr;gap:36px;align-items:center}.home-video-preview{width:100%;aspect-ratio:16/9;border-radius:22px;overflow:hidden;background:linear-gradient(135deg,#11151d,#2a0d12 55%,#bc2c24);position:relative;box-shadow:0 12px 28px #0004}.home-video-preview.default:before{content:"CHRISTMAS";position:absolute;inset:18% 4% auto;font-size:clamp(30px,5vw,58px);font-weight:950;font-style:italic;text-align:center;color:#f5f1e8;text-shadow:4px 4px #b9231d}.home-video-preview.default:after{content:"TRAP BEAT";position:absolute;inset:43% 5% auto;font-size:clamp(28px,4.8vw,55px);font-weight:950;font-style:italic;text-align:center;color:#ef2923;text-shadow:3px 3px #fff}.home-video-preview video{width:100%;height:100%;object-fit:cover;display:block}.home-video-play{position:absolute;inset:auto 18px 14px auto;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:#fff;color:#111;font-size:15px;z-index:2}.views-copy h2{font-size:clamp(25px,3vw,34px);line-height:1.1;margin:0 0 10px}.views-copy p{color:#6f6c8a;margin:0 0 28px}.change-video{border:1px solid #dddbea;background:#fff;border-radius:28px;padding:13px 20px;font-weight:750;box-shadow:0 2px 7px #0001}.change-video:hover{border-color:#9b7bff}.home-actions{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:18px;margin-top:42px}.home-actions article{position:relative;min-height:220px;border-radius:24px;padding:22px;overflow:hidden}.home-actions h3{font-size:24px;margin:0 0 4px}.home-actions p{margin:0;color:#6f6c8a}.home-actions button{position:absolute;right:18px;bottom:18px;border:0;background:#fff;border-radius:30px;min-width:46px;height:46px;font-weight:850}.improve-card{background:#11131a;color:#fff}.improve-card p{color:#b9bac5}.improve-card button{left:22px;right:22px;width:auto;background:#a8f5bc;color:#111}.mini-video{height:74px;width:190px;border-radius:12px;background:linear-gradient(120deg,#181d26,#401a1c);display:flex;align-items:center;gap:10px;padding:10px;margin-bottom:18px}.mini-video span{font-size:35px;color:#ef2923}.mini-video b{font-size:13px;font-style:italic}.growth-card,.shorts-card{background:#fff;border:1px solid #e6e5ed}.growth-chart{height:95px;position:relative;margin-bottom:12px}.growth-chart i{position:absolute;left:10%;right:10%;height:8px;border-radius:10px;background:#dfe5ff;transform-origin:left}.growth-chart i:nth-child(1){bottom:16%;transform:rotate(-8deg)}.growth-chart i:nth-child(2){bottom:35%;transform:rotate(-14deg)}.growth-chart i:nth-child(3){bottom:55%;transform:rotate(-22deg)}.growth-chart i:nth-child(4){bottom:75%;transform:rotate(-31deg)}.growth-chart span{position:absolute;right:8%;top:3%;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:#0d8a45;color:#fff}.shorts-stack{height:95px;display:flex;align-items:center;justify-content:center;margin-bottom:12px}.shorts-stack span{width:62px;height:84px;margin-left:-15px;border-radius:8px;background:linear-gradient(145deg,#1d1d28,#6d1d1d);border:2px solid #fff;display:grid;place-items:center;color:#ef2923;font-size:13px;transform:rotate(-3deg)}.shorts-stack span:nth-child(2){transform:translateY(-5px) rotate(0)}.shorts-stack span:nth-child(3){transform:rotate(3deg)}.shorts-stack b{display:block;font-size:8px}.video-selector{display:grid;gap:10px}.video-selector button{display:grid;grid-template-columns:88px 1fr auto;gap:12px;align-items:center;width:100%;border:1px solid #ddd;background:#fff;border-radius:14px;padding:10px;text-align:left}.video-selector button:hover{border-color:#9b7bff}.video-selector video{width:88px;height:50px;object-fit:cover;border-radius:8px;background:#111}.video-selector .meta{min-width:0}.video-selector .meta strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.video-selector .meta small{color:#777}.video-selector-empty{padding:18px;border:1px dashed #bbb;border-radius:14px;text-align:center}.video-selector-empty button{margin-top:10px}
+@media(max-width:760px){.views-main{grid-template-columns:1fr;gap:18px}.views-card h1{letter-spacing:-1px}.home-actions{grid-template-columns:1fr;margin-top:24px}.home-actions article{min-height:205px}.views-copy p{margin-bottom:18px}.new-home{padding-top:4px}}
+</style>
+<link rel="stylesheet" href="/sidebar.css?v=20261229-33">
+<link rel="stylesheet" href="/watch-earn.css?v=20261229-17">
+<link rel="stylesheet" href="/earnings.css?v=20261229-16">
+<link rel="stylesheet" href="/campaign.css?v=20261229-24">
+<link rel="stylesheet" href="/media-kit.css?v=20261229-20">
+</head>
+<body class="auth-pending">
+<div id="guestLanding">
+  <header class="landing-nav">
+    <a class="landing-brand" href="/" aria-label="NEXUS home"><img src="/nexus-logo.svg" alt=""><span>NEXUS</span></a>
+    <nav aria-label="Landing page navigation">
+      <a href="#guest-how">How it works</a>
+      <a href="#guest-features">Features</a>
+      <a href="#guest-creators">For creators</a>
+    </nav>
+    <div class="landing-actions">
+      <button type="button" class="landing-login" onclick="openAuth('login')">Log in</button>
+      <button type="button" class="landing-signup" onclick="openAuth('signup')">Join free</button>
+    </div>
+  </header>
+  <main>
+    <section class="landing-hero">
+      <div class="landing-eyebrow">NEXUS · THE CREATIVE COMMUNITY</div>
+      <h1>Your people. Your sound.<br>Your next big thing.</h1>
+      <p>Meet independent artists, producers, DJs, and creators. Share what you're making, find collaborators, and build a place for your work.</p>
+      <div class="landing-hero-actions">
+        <button type="button" class="landing-primary" onclick="openAuth('signup')">Start creating for free</button>
+        <a class="landing-secondary" href="#guest-features">Explore NEXUS</a>
+      </div>
+      <p class="landing-note"><span aria-hidden="true">✓</span> Free to join · Your work stays yours</p>
+      <div class="landing-showcase" aria-label="NEXUS community preview">
+        <div class="landing-showcase-side">
+          <div class="landing-mini-card"><span class="landing-avatar">A</span><span><b>Artists</b><small>Share your newest work</small></span><span class="landing-dot"></span></div>
+          <div class="landing-mini-card"><span class="landing-avatar landing-avatar-cyan">P</span><span><b>Producers</b><small>Find your next collaborator</small></span><span class="landing-dot"></span></div>
+        </div>
+        <article class="landing-feature-preview">
+          <div class="landing-preview-top"><span class="landing-preview-mark">N</span><span><b>NEXUS community</b><small>Made by creators, for creators</small></span><span class="landing-preview-live">CREATIVE HUB</span></div>
+          <div class="landing-preview-art"><span>♫</span><b>Make something<br>people remember.</b></div>
+          <div class="landing-preview-bottom"><span>Share work</span><span>Meet creators</span><span>Make moves</span></div>
+        </article>
+        <div class="landing-showcase-side">
+          <div class="landing-mini-card"><span class="landing-avatar landing-avatar-pink">D</span><span><b>Designers</b><small>Build your creative circle</small></span><span class="landing-dot"></span></div>
+          <div class="landing-mini-card"><span class="landing-avatar landing-avatar-gold">V</span><span><b>Video creators</b><small>Showcase your media kit</small></span><span class="landing-dot"></span></div>
+        </div>
+      </div>
+    </section>
+    <section class="landing-section" id="guest-how">
+      <div class="landing-section-heading"><span class="landing-eyebrow">MAKE YOUR NEXT MOVE</span><h2>One community. More ways to create.</h2><p>Find people who understand what you're building and make it easier to take the next step.</p></div>
+      <div class="landing-steps">
+        <article><span>01</span><h3>Build your profile</h3><p>Tell the community what you create and what kind of collaboration you're looking for.</p></article>
+        <article><span>02</span><h3>Share your work</h3><p>Post a track, project, or update and let the right people discover it.</p></article>
+        <article><span>03</span><h3>Make it happen</h3><p>Connect, message, and bring your next idea to life with other creators.</p></article>
+      </div>
+    </section>
+    <section class="landing-feature-section" id="guest-features">
+      <div class="landing-section-heading"><span class="landing-eyebrow">YOUR CREATIVE TOOLKIT</span><h2>Make space for what you do.</h2></div>
+      <div class="landing-features">
+        <article><span>✦</span><h3>Discover members</h3><p>Find artists, producers, DJs, and visual creators by role and interests.</p></article>
+        <article><span>▤</span><h3>Your media kit</h3><p>Build a shareable creator page and keep your details saved to your NEXUS account.</p></article>
+        <article><span>◈</span><h3>Creator marketplace</h3><p>A place to sell beats, coming soon.</p></article>
+        <article><span>✉</span><h3>Real conversations</h3><p>Message members and turn a good connection into a real project.</p></article>
+      </div>
+    </section>
+    <section class="landing-join" id="guest-creators">
+      <span class="landing-eyebrow">YOUR NEXT COLLAB STARTS HERE</span>
+      <h2>Bring your creativity to NEXUS.</h2>
+      <p>Create a free account and start building your place in the community.</p>
+      <button type="button" class="landing-primary" onclick="openAuth('signup')">Join NEXUS</button>
+    </section>
+  </main>
+  <footer class="landing-footer">© 2026 NEXUS · The creative community</footer>
+</div>
+<div class="shell">
+<aside class="sidebar">
+<div class="brand"><span class="sidebar-menu" aria-hidden="true">☰</span><img class="mark" src="/nexus-logo.svg" alt=""><strong>NEXUS</strong></div>
+<div class="sidebar-actions">
+  <button type="button" onclick="openCreditPurchase()">+ Promote</button>
+  <button type="button" onclick="go('watch-earn')">✦ Earn</button>
+</div>
 <nav class="nav" id="nav" aria-label="Main navigation">
-<button class="active" data-page="feed" aria-current="page"><span class="ico">⌂</span> Home Feed</button>
-<button data-page="discover"><span class="ico">✧</span> Discover Members</button>
-<button data-page="friends"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m2-15a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 4v2"/></svg> Friends<span class="nav-badge" id="friendsBadge" hidden></span></button>
-<button data-page="market"><span class="ico">◈</span> Marketplace</button>
-<button data-page="messages"><span class="ico">✉</span> Messages</button>
-<button data-page="profile"><span class="ico">◉</span> My Profile</button>
-<a href="https://www.youtube.com/@ZequelBeatz"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="m10 9 5 3-5 3z" fill="currentColor"/></svg> YouTube <span class="nav-external" aria-hidden="true">↗</span></a>
+<button type="button" class="active" data-page="feed" aria-current="page"><span class="ico" aria-hidden="true">⌂</span> Home</button>
+<div class="nav-heading">Create</div>
+<button type="button" data-page="media-kit"><span class="ico" aria-hidden="true">▤</span> Media Kit</button>
+<div class="nav-heading">Grow</div>
+<button type="button" data-page="campaign"><span class="ico" aria-hidden="true">◉</span> Campaign</button>
+<button type="button" data-page="discover"><span class="ico" aria-hidden="true">✧</span> Discover Members</button>
+<button type="button" data-page="friends"><span class="ico" aria-hidden="true">♟</span> Friends<span class="nav-badge" id="friendsBadge" hidden></span></button>
+<button type="button" data-page="market"><span class="ico" aria-hidden="true">◈</span> Marketplace</button>
+<div class="nav-heading">Earn credits</div>
+<button type="button" data-page="watch-earn"><span class="ico" aria-hidden="true">▶</span> Watch &amp; Earn</button>
+<button type="button" data-page="my-earnings"><span class="ico" aria-hidden="true">◈</span> My Earnings</button>
+<button type="button" data-page="youtube"><span class="ico" aria-hidden="true">▶</span> YouTube</button>
 </nav>
-<div class="side-card"><div class="eyebrow">Make something happen</div><b>Find your next collaborator.</b><p>Meet artists, producers, videographers and creative minds who want to build.</p><button class="btn small" onclick="go('discover')">Explore creators →</button></div><div class="footer">© 2026 NEXUS Creative Hub</div></aside>
-<main class="content"><div class="topbar"><input class="search" type="search" id="search" maxlength="120" aria-label="Search members" placeholder="Search members…"><div class="top-actions"><button class="btn small" id="joinBtn" onclick="openAuth('signup')">Join Nexus</button><button class="avatar avatar-btn" id="topAvatar" onclick="openAccount()" aria-label="Your account">N</button></div></div>
-<section class="page active" id="page-feed"><div class="hero"><div class="eyebrow">A home for the creative community</div><h1>Your people. Your sound.<br>Your next big thing.</h1><p>NEXUS brings artists, producers, DJs, creators and collaborators together in one place. Share what you're making and find the people who can help bring it to life.</p><div class="hero-actions"><button class="btn" onclick="go('discover')">Find your people</button><button class="btn ghost" onclick="openPostComposer()">Share something</button></div></div>
+</aside>
+<main class="content"><div class="topbar"><div class="top-actions"><button class="btn small" id="joinBtn" onclick="openAuth('signup')">Join Nexus</button><div class="account-menu" id="accountMenu"><button type="button" class="top-account" id="accountMenuToggle" aria-label="Your account" aria-expanded="false" aria-controls="accountDropdown"><span class="avatar" id="topAvatar" aria-hidden="true">N</span><span class="top-account-name" id="topAccountName">Account</span><span aria-hidden="true">⌄</span></button><div class="account-dropdown" id="accountDropdown" hidden><button type="button" id="accountMenuProfile"><span class="account-menu-icon" aria-hidden="true">👤</span>My profile</button><button type="button" id="accountMenuCredits"><span class="account-menu-icon credits" aria-hidden="true">🪙</span>Buy credits</button><a href="/contact.html"><span class="account-menu-icon" aria-hidden="true">✉</span>Contact us</a><div class="account-menu-divider" aria-hidden="true"></div><button type="button" id="accountMenuLogout"><span class="account-menu-icon" aria-hidden="true">↪</span>Log out</button></div></div></div><input class="search" type="search" id="search" maxlength="120" aria-label="Search members" placeholder="Search members…"><button type="button" class="top-credit" id="topCredits" onclick="go('my-earnings')" aria-label="Credit balance: loading"><span class="top-credit-icon" aria-hidden="true">🪙</span><span id="topCreditAmount">…</span></button></div>
+<section class="page active" id="page-feed"><div class="new-home">
+  <section class="views-card">
+    <h1>Get more views on your newest video</h1>
+    <div class="views-main">
+      <button type="button" class="home-video-preview" id="homeVideoPreview" onclick="go('watch-earn')" aria-label="Open Watch and Earn"><span class="home-video-play" aria-hidden="true">▶</span></button>
+      <div class="views-copy"><h2 id="homeVideoTitle">Choose a video to feature</h2><p><span id="homeVideoViews">No video selected</span> · <span id="homeVideoAge">Connect YouTube or share a video</span></p><button type="button" class="change-video" onclick="openVideoSelector()">⇄ Change video</button></div>
+    </div>
+  </section>
+  <div class="home-actions">
+    <article class="improve-card"><div class="mini-video"><span>♫</span><b>Christmas<br>Trap Beat</b></div><h3>Improve it</h3><p>Fix its title and description</p><button type="button" onclick="go('watch-earn')">Start here →</button></article>
+    <article class="growth-card"><div class="growth-chart" aria-hidden="true"><i></i><i></i><i></i><i></i><span>▶</span></div><h3>Grow it</h3><p>Real creators watch it</p><button type="button" onclick="go('campaign')" aria-label="Open Campaign">→</button></article>
+    <article class="shorts-card"><div class="shorts-stack" aria-hidden="true"><span>♫<b>TRAP<br>BEAT</b></span><span>♫<b>TRAP<br>BEAT</b></span><span>♫<b>TRAP<br>BEAT</b></span></div><h3>Make Shorts</h3><p>1 left to make this week</p><button type="button" onclick="go('watch-earn')">→</button></article>
+  </div>
+</div></section>
+<section class="page" id="page-community">
 <div class="section-head"><h2>Community feed</h2></div>
 <div class="composer"><div class="compose-top"><div class="avatar" aria-hidden="true">N</div><button class="compose-trigger" type="button" onclick="openPostComposer()">Share a track, project, or update</button></div></div>
 <div id="feedPosts"><div class="panel" style="padding:20px"><p class="muted" role="status">Loading community posts…</p></div></div></section>
+<section class="page" id="page-campaign">
+  <div class="campaign-page">
+    <header class="campaign-heading">
+      <p>Grow your video</p>
+      <h1>Pick how to grow it</h1>
+    </header>
+    <div class="campaign-layout">
+      <div class="campaign-main">
+        <section class="campaign-card campaign-method" aria-labelledby="campaign-method-title">
+          <h2 id="campaign-method-title">Get it watched</h2>
+          <div class="campaign-selected">
+            <span class="campaign-check" aria-hidden="true">✓</span>
+            <div><h3>Community Watch</h3><p>Share your video with the NEXUS community.</p></div>
+          </div>
+        </section>
+        <section class="campaign-card campaign-featured" aria-labelledby="campaign-featured-heading">
+          <h2 id="campaign-featured-heading">Your video</h2>
+          <div class="campaign-featured-player" id="campaignFeaturedPlayer"></div>
+          <div class="campaign-featured-info">
+            <div><h3 id="campaignFeaturedTitle">No video selected</h3><p>Same video as your Home page.</p></div>
+            <button type="button" id="campaignFeaturedChange" onclick="openVideoSelector()">Choose video</button>
+          </div>
+          <p class="campaign-featured-fallback" id="campaignFeaturedFallback" hidden></p>
+        </section>
+      </div>
+      <section class="campaign-card campaign-details" aria-labelledby="campaign-title">
+        <div class="campaign-banner">
+          <div><strong id="campaignWatchCount">20</strong><span>watches</span></div>
+          <div class="campaign-banner-play" id="campaignVideoPreview" aria-hidden="true">▶</div>
+        </div>
+        <h2 id="campaign-title">Community Watch</h2>
+        <fieldset class="campaign-choice">
+          <legend>Choose a package</legend>
+          <label><input type="radio" name="campaign-watches" value="10" checked><span>10 credits · 20 watches</span></label>
+          <label><input type="radio" name="campaign-watches" value="20"><span>20 credits · 20 watches</span></label>
+          <label><input type="radio" name="campaign-watches" value="30"><span>30 credits · 30 watches</span></label>
+        </fieldset>
+        <div class="campaign-duration">
+          <h3>How long they watch</h3>
+          <span>30 seconds</span>
+        </div>
+        <div class="campaign-points">
+          <h3 id="campaignBalance">Loading credit balance…</h3>
+          <p>VIP videos appear before other videos in Watch &amp; Earn. Delivery depends on eligible community watches.</p>
+          <p>Run one campaign at a time. Start another when this one finishes or is cancelled.</p>
+        </div>
+      </section>
+    </div>
+    <footer class="campaign-footer">
+      <button type="button" id="campaignStart" disabled aria-describedby="campaignStatus">Start campaign</button>
+      <p id="campaignStatus" role="status">Loading campaigns…</p>
+    </footer>
+    <section class="campaign-card campaign-history" aria-labelledby="campaign-history-title">
+      <h2 id="campaign-history-title">Your campaigns</h2>
+      <div id="campaignHistory" aria-live="polite"></div>
+    </section>
+  </div>
+</section>
+<section class="page" id="page-youtube">
+  <div class="youtube-library">
+    <h1>Member videos</h1>
+    <p>Explore public YouTube videos from the NEXUS community.</p>
+    <div class="youtube-library-grid" id="youtubeLibrary"></div>
+    <p class="youtube-library-status" id="youtubeLibraryStatus" role="status"></p>
+    <button class="btn youtube-library-more" type="button" id="youtubeLibraryMore" hidden>Load more</button>
+  </div>
+</section>
+<section class="page" id="page-watch-earn">
+  <div class="watch-page">
+    <div class="watch-tabs" aria-label="Watch and earn activities">
+      <button type="button" disabled title="Coming soon">Shoutouts</button>
+      <span aria-current="page">Watch videos</span>
+      <button type="button" disabled title="Coming soon">Pick thumbnails</button>
+    </div>
+    <div class="watch-panel">
+      <div class="watch-panel-heading">
+        <div><p class="watch-reward" id="watchBalance" role="status">Credit balance: loading…</p><h1>Choose a video to watch</h1><p>Answer the question after 30 seconds to earn 0.25 Nexus points once per video.</p></div>
+        <button type="button" class="watch-skip" id="watchSkip" disabled>Skip</button>
+      </div>
+      <div id="watchEarnPosts" aria-live="polite"><p class="watch-message" role="status">Loading creator videos…</p></div>
+      <p class="watch-error" id="watchError" role="alert"></p>
+    </div>
+  </div>
+</section>
+<section class="page" id="page-my-earnings">
+  <div class="earnings-page">
+    <header class="earnings-hero">
+      <div><h1>My Earnings</h1><p>Track shoutout earnings and referral commissions.</p></div>
+      <div class="earnings-total"><strong aria-label="Not available">—</strong><span>total earned</span></div>
+    </header>
+    <div class="earnings-stats" aria-label="Cash earnings">
+      <div><strong>—</strong><span>This month</span></div>
+      <div><strong>—</strong><span>Available balance</span></div>
+    </div>
+    <p class="earnings-cash-note">Cash earnings and payouts are not available yet.</p>
+    <section class="earnings-card earnings-credits" aria-labelledby="earnings-credits-title">
+      <div><h2 id="earnings-credits-title">Nexus credits</h2><p>Points earned in Watch &amp; Earn, separate from cash earnings.</p></div>
+      <strong id="earningsCredits" role="status">Loading…</strong>
+    </section>
+    <section class="earnings-card" aria-labelledby="earnings-shoutouts-title">
+      <header class="earnings-card-header">
+        <div><h2 id="earnings-shoutouts-title">◁ Shoutout Earnings</h2><p>Money earned from brand shoutouts.</p></div>
+        <span class="earnings-unavailable">Coming soon</span>
+      </header>
+      <div class="earnings-empty"><h3>Shoutout earnings aren’t available yet</h3><p>Shoutout jobs are coming soon.</p></div>
+    </section>
+    <section class="earnings-card" aria-labelledby="earnings-referrals-title">
+      <header class="earnings-card-header">
+        <div><h2 id="earnings-referrals-title">◇ Referral Commissions</h2><p>Referral commissions are not available yet.</p></div>
+      </header>
+      <div class="earnings-referral">
+        <div class="earnings-referral-icon" aria-hidden="true">✦</div>
+        <div><h3>Share your Media Kit</h3><p>Referral links and commissions are coming soon.</p></div>
+      </div>
+      <button class="earnings-copy" type="button" disabled>Copy URL</button>
+    </section>
+  </div>
+</section>
 <section class="page" id="page-discover"><div class="eyebrow">Find your creative circle</div><h1 class="page-title">Discover members</h1><p class="muted">Find NEXUS members by display name, creative role, or keywords in their bio.</p><form class="member-search" id="memberSearch" role="search"><input class="search" id="memberQuery" type="search" maxlength="120" aria-label="Search by name, role, or keyword" placeholder="Name, creative role, or keyword…"><button class="btn" type="submit">Search members</button></form><div class="gridcards" id="creatorGrid" aria-live="polite"><p class="muted">Loading members…</p></div></section>
-<section class="page" id="page-market"><div class="eyebrow">Creative services & goods</div><h1 class="page-title">Marketplace</h1><p class="muted">Beats, visuals, mixing, mastering and services from independent creators. Buyers pay creators directly through PayPal.</p><div class="vip-teaser marketplace-vip"><div class="marketplace-vip-copy"><span class="vip-badge">◆ NEXUS VIP ACCESS</span><h3>Unlock the entire VIP Vault</h3><p>Get every exclusive beat and production plugin, plus all future drops. Pay once — keep lifetime access.</p><div class="marketplace-vip-price">$50 <small>ONE-TIME PAYMENT · LIFETIME ACCESS</small></div></div><div class="marketplace-vip-actions"><button class="btn gold marketplace-vip-buy" id="vipMarketUnlock" disabled>Purchase now</button><button class="btn small ghost" onclick="openVip()">Preview the vault</button></div></div><div id="shopPanel"></div><div class="section-head market-heading"><h2 id="marketListHeading">Available now</h2><button class="btn small" onclick="openListingForm()">＋ Create listing</button></div><div class="market-filters" role="group" aria-label="Filter marketplace listings"><button class="btn small ghost" type="button" data-listing-scope="all" aria-pressed="true">All listings</button><button class="btn small ghost" type="button" data-listing-scope="mine" aria-pressed="false">My listings</button></div><div class="panel" style="padding:15px" id="marketList" aria-labelledby="marketListHeading" aria-live="polite"><p class="muted" style="margin:6px 0">Loading listings…</p></div></section>
+<section class="page" id="page-market"><div class="market-coming-soon"><span>BEATSTARS</span><h1>Marketplace</h1><p>Listen to featured beats below or explore more on BeatStars. Links open BeatStars in a new tab.</p><section class="market-beatstars-tracks" aria-labelledby="market-beats-title"><h2 id="market-beats-title">Featured beats</h2><iframe src="https://www.beatstars.com/embed/track?id=26667902" title="Drifting In Outer Space on BeatStars" loading="lazy" allow="autoplay"></iframe><iframe src="https://www.beatstars.com/embed/track?id=26667892" title="Creepin The Shadows on BeatStars" loading="lazy" allow="autoplay"></iframe><iframe src="https://www.beatstars.com/embed/track?id=26667875" title="3 AM ROD WAVE TYPE BEAT on BeatStars" loading="lazy" allow="autoplay"></iframe><iframe src="https://www.beatstars.com/embed/track?id=26667791" title="Blue Venom on BeatStars" loading="lazy" allow="autoplay"></iframe></section><div class="market-beatstars-actions"><a class="btn" href="https://www.beatstars.com/" target="_blank" rel="noopener noreferrer">Browse beats</a><a class="btn market-sell-link" href="https://www.beatstars.com/sell-beats" target="_blank" rel="noopener noreferrer">Sell beats</a></div><p class="market-note">The NEXUS creator marketplace is coming soon.</p></div></section>
 <section class="page" id="page-friends"><div class="eyebrow">Your creative circle</div><div class="section-head friends-heading"><h1 class="page-title">Friends</h1><button class="btn small ghost" type="button" onclick="go('discover')">Find members →</button></div><p class="muted friends-intro">Send a request from a member’s profile. Once they accept, you’ll appear in each other’s friends lists.</p><div class="friends-panels" id="friendsPanel" aria-live="polite"><div class="panel friend-panel"><p class="muted">Loading your friends…</p></div></div></section>
 <section class="page" id="page-messages"><div class="eyebrow">Your conversations</div><h1 class="page-title">Messages</h1><div class="panel" id="messagesPanel" style="padding:18px;margin-top:18px"><p class="muted">Loading your conversations…</p></div></section>
+<section class="page" id="page-media-kit"><div id="mediaKitPanel" aria-live="polite"><p class="muted" role="status">Loading your media kit…</p></div></section>
 <section class="page" id="page-profile"><div class="eyebrow">Your creative identity</div><h1 class="page-title">My profile</h1><div class="panel" style="padding:20px;margin-top:15px"><p class="muted" role="status">Loading your profile…</p></div><div class="vip" id="vipPanel"><div class="vip-in"><p class="muted" style="margin:0">Loading the VIP vault…</p></div></div></section>
 </main>
-<aside class="right" aria-label="Get started"><div class="panel"><h3>Make your profile easy to find</h3><p class="muted" style="font-size:12px">Add a creative role and a short bio so other members know what you make and how you want to collaborate.</p><button class="btn small" style="width:100%" onclick="go('profile')">Open your profile</button></div></aside>
+<aside class="right" aria-label="Get started"><div class="panel"><h3>Make your profile easy to find</h3><p class="muted" style="font-size:12px">Add a creative role and a short bio so other members know what you make and how you want to collaborate.</p><button class="btn small" style="width:100%" onclick="go('media-kit')">Open your Media Kit</button></div></aside>
 </div>
+<main class="public-kit-page" id="publicKitView">
+  <header class="public-kit-header"><a class="landing-brand" href="/"><img src="/nexus-logo.svg" alt=""><span>NEXUS</span></a><button type="button" class="landing-signup" onclick="openAuth('signup')">Join NEXUS</button></header>
+  <div id="publicKitContent" class="public-kit-content" role="status"><p>Loading creator media kit…</p></div>
+</main>
 <section class="track-dock" id="trackPlayer" aria-label="Nexus media player" hidden>
   <div class="track-dock-info">
     <svg class="track-dock-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4m4-7v10m4-13v16m4-13v10m4-7v4"/></svg>
@@ -64,10 +294,22 @@ input[type="file"]:focus-visible{outline:3px solid #f16cba;outline-offset:3px}
   <p id="trackStatus" role="status"></p>
 </section>
 <div class="toast" id="toast" role="status"></div>
+<a class="support-link" href="/contact.html">Contact support</a>
 <script>
-function go(page) {
+function go(page, updateHistory = true) {
   const target = document.getElementById('page-' + page);
   if (!target || !target.classList.contains('page')) return;
+  if (updateHistory) {
+    const url = new URL(location.href);
+    if (page === 'feed') url.searchParams.delete('page');
+    else url.searchParams.set('page', page);
+    if (url.href !== location.href) history.pushState(null, '', url.pathname + url.search + url.hash);
+  }
+  if (page !== 'watch-earn') {
+    document.querySelectorAll('#watchEarnPosts video').forEach(video => video.pause());
+    document.querySelectorAll('#watchEarnPosts iframe').forEach(frame => { frame.src = 'about:blank'; });
+  }
+  if (page !== 'campaign') window.stopCampaignVideo?.();
   document.querySelectorAll('.page').forEach(section => section.classList.toggle('active', section === target));
   document.querySelectorAll('.nav button').forEach(button => {
     const selected = button.dataset.page === page;
@@ -77,8 +319,14 @@ function go(page) {
   });
   if (page === 'messages') window.loadMessages?.();
   if (page === 'friends') window.loadFriends?.();
+  if (page === 'media-kit') window.loadMediaKit?.();
+  if (page === 'campaign') window.loadCampaigns?.();
+  if (page === 'watch-earn') window.loadWatchEarn?.();
+  if (page === 'youtube') window.loadYouTubeLibrary?.();
+  if (page === 'my-earnings') window.loadMyEarnings?.();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
+window.addEventListener('popstate', () => go(new URLSearchParams(location.search).get('page') || 'feed', false));
 document.querySelectorAll('.nav button').forEach(button => button.addEventListener('click', () => go(button.dataset.page)));
 let toastTimer;
 function toast(message) {
@@ -88,6 +336,6 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => notice.classList.remove('show'), 2600);
 }
-</script><div class="modal" id="cmodal" onclick="if(event.target===this)closeC()"><div class="modal-box"><div style="display:flex;justify-content:space-between;align-items:center"><h2 id="cTitle" style="margin:0 0 10px"></h2><button class="btn small ghost" onclick="closeC()" aria-label="Close">✕</button></div><div id="cBody"></div></div></div>
-<script type="module" src="/market.js"></script>
+</script><div class="modal" id="cmodal" onclick="if(event.target===this)closeC()"><div class="modal-box"><div class="modal-heading" style="display:flex;justify-content:space-between;align-items:center"><h2 id="cTitle" style="margin:0 0 10px"></h2><button class="btn small ghost modal-close" onclick="closeC()" aria-label="Close">✕</button></div><div id="cBody"></div></div></div>
+<script type="module" src="/market.js?v=20261229-33"></script>
 </body></html>
